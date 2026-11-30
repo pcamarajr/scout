@@ -11,6 +11,7 @@ import {
 } from "playwright";
 import type {
   ElementStateMatcher,
+  FaultResourceType,
   NetworkFault,
   NetworkMatcher,
   PermissionPolicy,
@@ -26,11 +27,29 @@ import { assembleTarget, buildLadderCandidates, runWithFallback, type LadderInfo
 import {
   findConsoleErrors,
   globToRegex,
+  invalidRequestIncludes,
   matchNetwork,
   type CapturedRequest,
   type ConsoleMessage,
 } from "./network-match.js";
 import { normalizeNetworkFault } from "./step-schema.js";
+
+/** A request's body (postData), capped at REQUEST_BODY_CAP; "" when none or unreadable. */
+function requestBody(req: Request): string {
+  try {
+    return (req.postData() ?? "").slice(0, REQUEST_BODY_CAP);
+  } catch {
+    return "";
+  }
+}
+
+/** Short request-body preview for formatLogs, so the agent can pick stable requestIncludes. */
+function bodyPreview(e: CapturedRequest): string {
+  const body = e.getRequestBody?.() ?? "";
+  if (!body) return "";
+  const flat = body.replace(/\s+/g, " ");
+  return `\n      body: ${flat.length > 160 ? `${flat.slice(0, 160)}… (${body.length} chars)` : flat}`;
+}
 
 /** Default testid attribute, when `scout.config.json` sets none. */
 export const DEFAULT_TESTID_ATTR = "data-testid";
@@ -339,6 +358,8 @@ const SETTLE_TIMEOUT = 2_000;
 const NETWORK_LOG_CAP = 300;
 /** How often assertNetwork re-reads the network log while waiting for a match. */
 const NETWORK_POLL_MS = 50;
+/** Max characters of a request body kept for `requestIncludes` matching. */
+const REQUEST_BODY_CAP = 64 * 1024;
 const CONSOLE_LOG_CAP = 500;
 
 /**
@@ -371,6 +392,8 @@ export class BrowserSession {
    * the fault counts it.
    */
   private injectedRequests = new WeakSet<Request>();
+  /** The log entry the page observers wrote for each request, updated on response/failure. */
+  private observed = new WeakMap<Request, { page: Page; entry: CapturedRequest }>();
 
   private constructor(
     private context: BrowserContext,
@@ -481,20 +504,68 @@ export class BrowserSession {
     };
     page.on("console", (msg) => pushConsole({ type: msg.type(), text: msg.text() }));
     page.on("pageerror", (err) => pushConsole({ type: "error", text: `${err.name}: ${err.message}` }));
-    const pushNetwork = (entry: CapturedRequest): void => this.pushNetwork(page, entry);
-    // Real failed requests are never logged: an existing status-less
-    // assertNetwork would start matching requests that never got a response.
+    // Requests are logged when SENT, so one that never gets a response (a
+    // sendBeacon on pagehide, an aborted or failed call) still exists for
+    // assertNetwork; its response, if any, updates the same entry. A matcher
+    // with `status` only matches entries that got a response.
+    const observe = (req: Request): CapturedRequest => {
+      const known = this.observed.get(req);
+      if (known) return known.entry;
+      const entry: CapturedRequest = {
+        method: req.method(),
+        url: req.url(),
+        status: 0,
+        responded: false,
+        getBody: () => Promise.resolve(""),
+        getRequestBody: () => requestBody(req),
+      };
+      this.observed.set(req, { page, entry });
+      this.pushNetwork(page, entry);
+      return entry;
+    };
+    page.on("request", (req) => {
+      // A request an armed fault may fail is left to the fault handler, which
+      // logs it as injected; if the fault passes on it, "response"/"requestfailed"
+      // log it below. Never two entries for one request.
+      if (this.injectedRequests.has(req) || this.faultMayClaim(req)) return;
+      observe(req);
+    });
     page.on("response", (res) => {
       const req = res.request();
       if (this.injectedRequests.has(req)) return;
+      const entry = observe(req);
       let body: Promise<string> | undefined;
-      pushNetwork({
-        method: req.method(),
-        url: res.url(),
-        status: res.status(),
-        getBody: () => (body ??= res.text().catch(() => "")),
-      });
+      entry.url = res.url();
+      entry.status = res.status();
+      entry.responded = true;
+      entry.getBody = () => (body ??= res.text().catch(() => ""));
     });
+    page.on("requestfailed", (req) => {
+      if (this.injectedRequests.has(req)) return;
+      const entry = observe(req);
+      if (entry.responded) return; // the body read failed after a response: keep the status
+      entry.failure = req.failure()?.errorText ?? "failed";
+    });
+  }
+
+  /** True when an armed `failNetwork` fault could still take this request. */
+  private faultMayClaim(req: Request): boolean {
+    return this.faults.some(
+      (f) =>
+        !f.done &&
+        f.re.test(req.url()) &&
+        (!f.fault.resourceTypes || f.fault.resourceTypes.includes(req.resourceType() as FaultResourceType))
+    );
+  }
+
+  /** Drops the page observers' entry for a request a fault took over. */
+  private forgetObserved(req: Request): void {
+    const known = this.observed.get(req);
+    if (!known) return;
+    this.observed.delete(req);
+    const log = this.pageBuffers.get(known.page)?.network;
+    const i = log?.indexOf(known.entry) ?? -1;
+    if (log && i >= 0) log.splice(i, 1);
   }
 
   /** Appends to a page's ring-buffered network log. */
@@ -963,6 +1034,7 @@ export class BrowserSession {
       if (last) active.done = true;
       // Marked before the call: the response event can fire before it resolves.
       this.injectedRequests.add(request);
+      this.forgetObserved(request);
       const settle = (async () => {
         try {
           if (fault.mode === "abort") await route.abort("failed");
@@ -977,6 +1049,7 @@ export class BrowserSession {
             url: request.url(),
             status: fault.mode === "abort" ? 0 : (fault.status ?? 0),
             getBody: () => Promise.resolve(""),
+            getRequestBody: () => requestBody(request),
             injected: true,
             ...(fault.mode === "abort"
               ? { failure: request.serviceWorker() ? "net::ERR_FAILED (service worker fetch)" : "net::ERR_FAILED" }
@@ -1071,6 +1144,10 @@ export class BrowserSession {
    * reason and how long it waited on miss.
    */
   async assertNetwork(matcher: NetworkMatcher, timeout = STEP_TIMEOUT): Promise<void> {
+    // An empty substring is in every body: reject it so a hand-edited script
+    // fails closed instead of always passing.
+    const invalid = invalidRequestIncludes(matcher.requestIncludes);
+    if (invalid) throw new Error(`assertNetwork: ${invalid}`);
     const started = Date.now();
     const deadline = started + timeout;
     for (;;) {
@@ -1124,7 +1201,7 @@ export class BrowserSession {
       .slice(-30)
       .map(
         (e) =>
-          `${e.method} ${e.failure ? `ABORTED (${e.failure})` : e.status} ${e.url}${e.injected ? " [injected by failNetwork]" : ""}`
+          `${e.method} ${e.failure ? `ABORTED (${e.failure})` : e.responded === false ? "NO-RESPONSE" : e.status} ${e.url}${e.injected ? " [injected by failNetwork]" : ""}${bodyPreview(e)}`
       );
     const faults = this.networkFaults().map(
       ({ fault, failed }, i) =>

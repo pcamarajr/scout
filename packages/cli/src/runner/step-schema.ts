@@ -1,3 +1,4 @@
+import { invalidRequestIncludes } from "./network-match.js";
 import { FAULT_RESOURCE_TYPES, type FaultResourceType, type NetworkFault, type Step } from "../types.js";
 
 /** Every step kind a recorded script may contain — the closed `Step` union. */
@@ -95,7 +96,7 @@ export function normalizeNetworkFault(raw: unknown, ctx = "failNetwork"): Networ
  * Parses a recorded script (`.scout/scripts/<slug>@<viewport>.json`). Every
  * step must name a known kind — an unknown one used to fall through replay as
  * a silent pass — `failNetwork` steps are fully validated, and `setOffline`
- * and the optional `assertNetwork.timeout` are type-checked. Other kinds are
+ * and the optional `assertNetwork.timeout` / `requestIncludes` are checked. Other kinds are
  * passed through as recorded, so existing scripts load unchanged.
  */
 export function parseSteps(raw: unknown, source = "script"): Step[] {
@@ -118,6 +119,8 @@ export function parseSteps(raw: unknown, source = "script"): Step[] {
       if (timeout !== undefined && !(typeof timeout === "number" && Number.isInteger(timeout) && timeout >= 0)) {
         throw new Error(`${ctx} (assertNetwork): "timeout" must be a non-negative integer (ms), got ${JSON.stringify(timeout)}.`);
       }
+      const invalid = invalidRequestIncludes((step as { requestIncludes?: unknown }).requestIncludes);
+      if (invalid) throw new Error(`${ctx} (assertNetwork): ${invalid}`);
     }
     return step as Step;
   });

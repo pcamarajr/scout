@@ -79,13 +79,24 @@ export interface NetworkMatcher {
   method?: string;
   /** Glob over the request URL — `*` within a path segment, `**` across segments. */
   urlGlob: string;
-  /** Exact status (e.g. 200) or a class (`2xx`); omit to match any. */
+  /**
+   * Exact status (e.g. 200) or a class (`2xx`); omit to match any. Only a
+   * request that got a response can match a status: a request still in
+   * flight, failed, or sent without waiting for one (`navigator.sendBeacon`
+   * on pagehide) never matches when this is set.
+   */
   status?: number | StatusClass;
   /**
    * Substrings that must ALL appear in the response body. Keep these stable
    * (field names like `orderId`), not volatile values (ids, timestamps).
    */
   responseIncludes?: string[];
+  /**
+   * Substrings that must ALL appear in the REQUEST body (postData) of one
+   * matching request — e.g. an analytics POST carrying `"eventName":"signup"`.
+   * Each must be non-empty. Keep them stable, like `responseIncludes`.
+   */
+  requestIncludes?: string[];
   /**
    * Whether to match requests a `failNetwork` step aborted/fulfilled. Omitted =
    * real traffic only (injected faults are invisible, so an existing assertion

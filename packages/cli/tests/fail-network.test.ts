@@ -291,3 +291,18 @@ test("parseSteps: a script recorded by 0.17 (assertNetwork without timeout) load
   ];
   assert.deepEqual(parseSteps(structuredClone(recorded)), recorded);
 });
+
+test("parseSteps: assertNetwork.requestIncludes is optional; empty or malformed fails closed", () => {
+  const step = { kind: "assertNetwork", method: "POST", urlGlob: "**/api/analytics/batch", requestIncludes: ["signup_completed"], timeout: 8000 };
+  assert.deepEqual(parseSteps([structuredClone(step)]), [step]);
+  for (const bad of [[], [""], ["signup_completed", ""], "signup_completed"]) {
+    assert.throws(
+      () => parseSteps([{ ...step, requestIncludes: bad }]),
+      /step 1 \(assertNetwork\): "requestIncludes" must be a non-empty array of non-empty strings/
+    );
+  }
+  assert.equal(
+    describeStep(step as Step),
+    "assert request POST **/api/analytics/batch sending signup_completed (timeout 8000ms)"
+  );
+});

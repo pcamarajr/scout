@@ -130,7 +130,7 @@ export function describeStep(step: Step): string {
     case "assertUrl":
       return `assert URL contains "${step.pattern}"${timeoutSuffix(step.timeout)}`;
     case "assertNetwork":
-      return `assert request ${step.method ?? "ANY"} ${step.urlGlob}${step.status ? ` (status ${step.status})` : ""}${step.responseIncludes?.length ? ` containing ${step.responseIncludes.join(", ")}` : ""}${timeoutSuffix(step.timeout)}`;
+      return `assert request ${step.method ?? "ANY"} ${step.urlGlob}${step.status ? ` (status ${step.status})` : ""}${step.requestIncludes?.length ? ` sending ${step.requestIncludes.join(", ")}` : ""}${step.responseIncludes?.length ? ` containing ${step.responseIncludes.join(", ")}` : ""}${timeoutSuffix(step.timeout)}`;
     case "assertNoConsoleErrors":
       return `assert no console errors${step.ignore?.length ? ` (ignoring ${step.ignore.join(", ")})` : ""}`;
     case "assertConsoleMessage":
