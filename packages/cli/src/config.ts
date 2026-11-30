@@ -4,6 +4,7 @@ import { mergeCookiesByName, validateCookie } from "./cookies.js";
 import { mergeDevice, validateDevice } from "./device.js";
 import { isEmptyStorage, mergeStorage, validateStorage } from "./storage.js";
 import type { Scenario, ScenarioCookie, ScenarioDevice, ScenarioStorage, Viewport } from "./types.js";
+import type { AiProvider } from "./credentials.js";
 
 /** Filesystem/report-safe viewport names (mirrors viewports.ts, kept inline so
  *  config has no Playwright dependency). */
@@ -88,6 +89,7 @@ export interface ScoutConfig {
    * CI/worktree with SCOUT_EXTRA_HEADERS (a JSON object string).
    */
   headers?: Record<string, string>;
+  provider?: AiProvider;
   profiles: Record<string, ScoutProfile>;
 }
 
@@ -141,24 +143,40 @@ export function parseHeadersEnv(raw: string): Record<string, string> {
 export function loadConfig(cwd = process.cwd(), overrides: ConfigOverrides = {}): ScoutConfig {
   const file = path.join(cwd, CONFIG_FILE);
   let fromFile: Partial<ScoutConfig> = {};
+
   if (fs.existsSync(file)) {
     fromFile = JSON.parse(fs.readFileSync(file, "utf8"));
   }
+
   const merged: ScoutConfig = { ...DEFAULTS, ...fromFile };
+
+  // Explicit provider: environment takes precedence over scout.config.json.
+  const provider = process.env.SCOUT_PROVIDER?.trim().toLowerCase();
+  if (
+    provider === "anthropic" ||
+    provider === "google" ||
+    provider === "openai"
+  ) {
+    merged.provider = provider;
+  }
+
   if (process.env.SCOUT_BASE_URL) merged.baseUrl = process.env.SCOUT_BASE_URL;
   if (process.env.SCOUT_MODEL) merged.model = process.env.SCOUT_MODEL;
   if (process.env.SCOUT_HEADED === "1") merged.headless = false;
   if (process.env.SCOUT_RECORD_VIDEO === "1") merged.recordVideo = true;
+
   if (process.env.SCOUT_ENGINE === "agent-sdk" || process.env.SCOUT_ENGINE === "ai-sdk") {
     merged.engine = process.env.SCOUT_ENGINE;
   }
+
   if (process.env.SCOUT_EXTRA_HEADERS) {
     merged.headers = { ...merged.headers, ...parseHeadersEnv(process.env.SCOUT_EXTRA_HEADERS) };
   }
+
   if (overrides.baseUrl) merged.baseUrl = overrides.baseUrl;
   if (overrides.recordVideo) merged.recordVideo = true;
-  // Fail loud on a viewport name that can't serve as a script-file token —
-  // catches the typo at config load, not when a run tries to write the path.
+
+  // Fail loud on a viewport name that can't serve as a script-file token.
   for (const name of Object.keys(merged.viewports ?? {})) {
     if (!VIEWPORT_NAME_RE.test(name)) {
       throw new Error(
@@ -166,6 +184,7 @@ export function loadConfig(cwd = process.cwd(), overrides: ConfigOverrides = {})
       );
     }
   }
+
   return merged;
 }
 

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadConfig, resolveCookies, resolveDevice, resolveStorage, resolveStorageState, type ScoutConfig } from "./config.js";
-import { detectAiCredentials, inferProvider } from "./credentials.js";
+import { detectAiCredentials, resolveProvider } from "./credentials.js";
 import { effectiveViewportSize } from "./device.js";
 import { renderRunReport } from "./report.js";
 import { Store } from "./store.js";
@@ -60,7 +60,8 @@ export async function runScenario(
   const storage = resolveStorage(scenario, config);
   const device = resolveDevice(scenario, config);
   const cached = opts.forceAi ? undefined : store.loadSteps(scenario.slug, viewportName);
-  const aiCreds = detectAiCredentials(inferProvider(config.model), { engine: config.engine });
+  const provider = resolveProvider(config.provider, config.model);
+  const aiCreds = detectAiCredentials(provider, { engine: config.engine });
 
   const launch = () =>
     BrowserSession.launch({
@@ -124,7 +125,7 @@ export async function runScenario(
         viewport: viewportName,
         mode: "replay",
         verdict: "failed",
-        reason: `Step ${replay.failedIndex! + 1} failed: ${replay.failedStep} — ${replay.error}${heal ? " (AI heal unavailable: no Anthropic credentials)" : " (heal disabled)"}`,
+        reason: `Step ${replay.failedIndex! + 1} failed: ${replay.failedStep} — ${replay.error}${heal ? ` (AI heal unavailable: no usable ${provider} credentials)` : " (heal disabled)"}`,
         stepCount: cached.length,
         failedStep: replay.failedStep,
         runDir,

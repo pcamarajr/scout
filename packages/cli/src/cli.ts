@@ -5,7 +5,7 @@ import readline from "node:readline";
 import { Command } from "commander";
 import { chromium } from "playwright";
 import { CONFIG_FILE, SCOUT_DIR, loadConfig, type ScoutConfig } from "./config.js";
-import { detectAiCredentials, inferProvider, type AiProvider } from "./credentials.js";
+import { detectAiCredentials, resolveProvider, type AiProvider } from "./credentials.js";
 import { resolveEngineKind } from "./runner/engines/index.js";
 import { runScenario } from "./engine.js";
 import { closeBrowsers } from "./runner/browser.js";
@@ -364,7 +364,7 @@ async function livePingAiSdk(
  * the caller combines this with the runtime check for one exit code.
  */
 async function diagnoseAiCreds(config: ScoutConfig): Promise<boolean> {
-  const provider = inferProvider(config.model);
+  const provider = resolveProvider(config.provider, config.model);
   const engine = resolveEngineKind(provider, config.engine);
   const status = detectAiCredentials(provider, { engine });
 
