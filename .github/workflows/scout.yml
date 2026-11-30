@@ -18,7 +18,9 @@ permissions:
 
 jobs:
   replay:
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to 26.04, which Playwright 1.60 can't install
+    # browser deps for. Bump once Playwright supports the newer image.
+    runs-on: ubuntu-24.04
     env:
       # The env-form scenario resolves $ENV:LAB_COUPON; the literal stays here,
       # never in the committed spec or script.
