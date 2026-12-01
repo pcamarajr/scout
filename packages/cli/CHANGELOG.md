@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/pcamarajr/scout/compare/scout-v0.18.0...scout-v0.19.0) (2026-12-01)
+
+
+### Features
+
+* **cli:** let assertNetwork see requests with no response and match request bodies ([#81](https://github.com/pcamarajr/scout/issues/81)) ([8f69401](https://github.com/pcamarajr/scout/commit/8f6940164120dabc6e1bbfb378ccd50b1507459a))
+
 ## [0.18.0](https://github.com/pcamarajr/scout/compare/scout-v0.17.0...scout-v0.18.0) (2026-10-25)
 
 
