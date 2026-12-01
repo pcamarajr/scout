@@ -1,7 +1,10 @@
 import { anthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createVertex } from "@ai-sdk/google-vertex";
-import { openai } from "@ai-sdk/openai";
+import { createOpenAI } from "@ai-sdk/openai";
+
+import { resolveOpenAiCredentials } from "../../credential-store.js";
+
 import {
   generateText,
   stepCountIs,
@@ -52,8 +55,14 @@ export function resolveModel(provider: AiProvider, modelId: string): LanguageMod
   switch (provider) {
     case "anthropic":
       return anthropic(modelId);
-    case "openai":
-      return openai(modelId);
+    case "openai": {
+      const credentials = resolveOpenAiCredentials();
+      const openai = createOpenAI({
+        ...(credentials.baseURL ? { baseURL: credentials.baseURL } : {}),
+        ...(credentials.apiKey ? { apiKey: credentials.apiKey } : {}),
+      });
+      return openai.chat(modelId);
+    }
     case "google": {
       const status = detectAiCredentials("google");
       const usesApiKey = status.ok && status.source !== undefined && /API_KEY$/.test(status.source);

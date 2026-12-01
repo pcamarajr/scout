@@ -1,5 +1,5 @@
 import { resolveCookies, resolveDevice, resolveStorage, type ScoutConfig } from "../config.js";
-import { inferProvider } from "../credentials.js";
+import { resolveProvider } from "../credentials.js";
 import { resolveDeviceOptions } from "../device.js";
 import type { ResolvedViewport } from "../viewports.js";
 import type { NetworkFaultReport, Scenario, Step, Verdict } from "../types.js";
@@ -157,7 +157,7 @@ Rules:
 
   const userPrompt = `Verify this QA scenario:\n\n## ${scenario.name}\n\n${scenario.scenario}${scenario.notes ? `\n\nNotes: ${scenario.notes}` : ""}`;
 
-  const provider = inferProvider(config.model);
+  const provider = resolveProvider(config.provider, config.model);
   const engine = selectEngine(provider, config.engine);
   const run = await engine.run({
     provider,

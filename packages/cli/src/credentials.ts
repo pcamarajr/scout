@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveOpenAiCredentials } from "./credential-store.js";
 
 /**
  * AI/model providers Scout can run against. `anthropic` runs on either engine;
@@ -60,6 +61,12 @@ export function inferProvider(model: string): AiProvider {
   return "anthropic";
 }
 
+export function resolveProvider(
+  provider: AiProvider | undefined,
+  model: string
+): AiProvider {
+  return provider ?? inferProvider(model);
+}
 const ANTHROPIC_REMEDIATION = [
   "No usable AI credentials found for Anthropic. Do one of:",
   "  • Install Claude Code (https://claude.com/claude-code) and run `claude` to sign in — Scout reuses that session automatically.",
@@ -90,9 +97,10 @@ const GOOGLE_REMEDIATION = [
 ].join("\n");
 
 const OPENAI_REMEDIATION = [
-  "No usable AI credentials found for OpenAI. Do this:",
-  "  • Get an API key at https://platform.openai.com/api-keys, then:",
+  "No usable AI credentials found for OpenAI or an OpenAI-compatible endpoint. Do one of:",
+  "  • For OpenAI, get an API key at https://platform.openai.com/api-keys, then:",
   "      export OPENAI_API_KEY=sk-...",
+  "  • For a compatible endpoint, configure OPENAI_BASE_URL (and OPENAI_API_KEY if authentication is required).",
   "Run `scout doctor` to re-check.",
 ].join("\n");
 
@@ -144,13 +152,37 @@ function detectGoogle(opts: DetectOptions = {}): CredentialStatus {
   return { ok: false, provider: "google", remediation: GOOGLE_REMEDIATION };
 }
 
-/** openai ladder: OPENAI_API_KEY → none. Network-free. */
+
+/**
+ * Detects OpenAI and OpenAI-compatible endpoint credentials.
+ * Environment variables take precedence over persisted credentials.
+ */
 function detectOpenai(): CredentialStatus {
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (apiKey && apiKey.trim()) {
-    return { ok: true, provider: "openai", source: "OPENAI_API_KEY" };
+  const credentials = resolveOpenAiCredentials();
+
+  if (credentials.baseURL) {
+    return {
+      ok: true,
+      provider: "openai",
+      source: credentials.apiKey
+        ? "OpenAI-compatible endpoint + API key"
+        : "OpenAI-compatible endpoint (no API key required)",
+    };
   }
-  return { ok: false, provider: "openai", remediation: OPENAI_REMEDIATION };
+
+  if (credentials.apiKey) {
+    return {
+      ok: true,
+      provider: "openai",
+      source: "OPENAI_API_KEY",
+    };
+  }
+
+  return {
+    ok: false,
+    provider: "openai",
+    remediation: OPENAI_REMEDIATION,
+  };
 }
 
 /** Resolves the home directory the same way the legacy heuristic did, with an os fallback. */

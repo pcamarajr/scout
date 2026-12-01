@@ -3,6 +3,7 @@ export {
   claudeCredentialsPath,
   detectAiCredentials,
   inferProvider,
+  resolveProvider,
   type AiProvider,
   type CredentialStatus,
 } from "./credentials.js";
