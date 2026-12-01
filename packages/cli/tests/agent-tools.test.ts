@@ -237,6 +237,20 @@ test("browser_assert_network records a network assertion with only the provided 
   ]);
 });
 
+test("browser_assert_network forwards and records requestIncludes; the schema rejects empty substrings", async () => {
+  const { byName, steps } = harness();
+  const tool = byName("browser_assert_network");
+  await tool.handler({ urlGlob: "**/api/analytics/batch", method: "POST", requestIncludes: ["checkout_started"], timeoutMs: 8000 });
+  assert.deepEqual(steps, [
+    { kind: "assertNetwork", urlGlob: "**/api/analytics/batch", method: "POST", status: undefined, responseIncludes: undefined, requestIncludes: ["checkout_started"], timeout: 8000 },
+  ]);
+  assert.match(tool.description, /BATCHED or DEFERRED/);
+  const schema = tool.schema;
+  assert.equal(schema.safeParse({ urlGlob: "**/x", requestIncludes: [""] }).success, false);
+  assert.equal(schema.safeParse({ urlGlob: "**/x", requestIncludes: [] }).success, false);
+  assert.equal(schema.safeParse({ urlGlob: "**/x", requestIncludes: ["ok"] }).success, true);
+});
+
 test("browser_assert_no_console_errors records a console assertion", async () => {
   const { byName, steps, calls } = harness();
   await byName("browser_assert_no_console_errors").handler({ ignore: ["favicon"] });

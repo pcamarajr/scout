@@ -218,7 +218,7 @@ response includes an orderId. No errors appear in the browser console.
 
 What the agent records:
 
-- **Network** — matched by method + URL pattern (glob with `*`/`**`) + status class (`2xx`), optionally requiring stable substrings in the response body (field names like `orderId`). It deliberately avoids volatile values (ids, timestamps), so the assertion survives replay.
+- **Network** — matched by method + URL pattern (glob with `*`/`**`) + status class (`2xx`), optionally requiring stable substrings in the response body (`responseIncludes`, field names like `orderId`) or in what the page **sent** (`requestIncludes`, e.g. an event name in an analytics POST). It deliberately avoids volatile values (ids, timestamps), so the assertion survives replay.
 - **Console** — "no errors" covers `console.error` **and** uncaught exceptions. Known/expected noise can be ignored by substring (e.g. a third-party `favicon` 404).
 
 You can also assert a **specific log appeared** — handy for debug output gated behind a flag — not just the absence of errors:
@@ -229,6 +229,24 @@ Open the page with ?gat-debug=true. A console log containing "DEBUG:[GAT]" appea
 ```
 
 This records a positive console assertion that replay re-checks: it requires a single message containing your substring(s), so match on a **stable prefix** (`DEBUG:[GAT]`), never a volatile value — that keeps it tolerant of unrelated console noise.
+
+### Analytics, beacons and other deferred requests
+
+Requests are logged when the page **sends** them, so a call that never gets a response — a `navigator.sendBeacon` on page exit, a request cut off by navigation — can still be asserted. Leave the status out for those: a status only matches a request that got a response.
+
+`assertNetwork` waits for a match (default 10 000 ms). On replay steps run back to back, so for traffic that is **batched or flushed on a timer**, the agent records an explicit `timeout` that covers the flush interval:
+
+```markdown
+## Starting checkout is tracked
+The user starts checkout. The analytics client sends a POST to
+/api/analytics/batch whose body contains the checkout_started event (it flushes every 5 s).
+```
+
+```json
+{ "kind": "assertNetwork", "method": "POST", "urlGlob": "**/api/analytics/batch", "requestIncludes": ["checkout_started"], "timeout": 8000 }
+```
+
+Every `requestIncludes` substring must appear in the body of **one** request, and each must be non-empty — an empty one would match anything, so the script is rejected. Request bodies are kept up to 64 KB each.
 
 Keep these expectations about **shape, not exact values** — "a POST to `/api/checkout` returned 2xx with an `orderId`", not "orderId was `ord_42`". Pinning a volatile value is the main way a network assertion turns flaky.
 

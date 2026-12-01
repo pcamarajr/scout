@@ -437,7 +437,7 @@ export function createScoutTools(ctx: ScoutToolContext): ScoutTool[] {
     ),
     define(
       "browser_assert_network",
-      'Verifies that an expected network call happened. Match the request by method + URL pattern (urlGlob with *, ** and {a,b}) and, optionally, status. To inspect the response body use responseIncludes with STABLE substrings (field names like "orderId"), never volatile values (ids, timestamps). Requests failed by browser_fail_network are EXCLUDED by default; pass injected=true to match ONLY those (aborted ones have status 0) — the way to prove the fault really fired. Waits for a matching request up to timeoutMs (default 10s), so it also holds when the request (or the fault) lands a moment later on replay. Becomes a deterministic test.',
+      'Verifies that an expected network call happened. Match the request by method + URL pattern (urlGlob with *, ** and {a,b}) and, optionally, status. To check what the page SENT (e.g. an analytics event in a POST body) use requestIncludes; to check what the server answered use responseIncludes — both with STABLE substrings (field names or event names like "orderId", "signup_completed"), never volatile values (ids, timestamps). Requests are seen even with no response (navigator.sendBeacon on pagehide, aborted calls), but only when you omit status: a status only matches a request that got a response. Requests failed by browser_fail_network are EXCLUDED by default; pass injected=true to match ONLY those (aborted ones have status 0) — the way to prove the fault really fired. Waits for a matching request up to timeoutMs (default 10s). On replay steps run back to back with no think-time, so for a request that is BATCHED or DEFERRED (analytics/tracking flushed on a timer, a beacon on pagehide, a debounced save) set timeoutMs explicitly to the flush interval plus a safety margin (e.g. 5s flush → 8000+), even if it already arrived while you were recording. Becomes a deterministic test.',
       z.object({
         urlGlob: z.string().describe("URL pattern, e.g. **/api/checkout/**"),
         method: z.string().optional().describe("GET, POST, ... (omitted = any method)"),
@@ -449,6 +449,11 @@ export function createScoutTools(ctx: ScoutToolContext): ScoutTool[] {
           .array(z.string())
           .optional()
           .describe("Substrings that MUST appear in the response body"),
+        requestIncludes: z
+          .array(z.string().min(1))
+          .min(1)
+          .optional()
+          .describe("Substrings that MUST ALL appear in the request body (postData) of ONE matching request, e.g. [\"checkout_started\"] for an analytics POST"),
         injected: z
           .boolean()
           .optional()
@@ -458,17 +463,18 @@ export function createScoutTools(ctx: ScoutToolContext): ScoutTool[] {
           .int()
           .positive()
           .optional()
-          .describe("How long to wait for a matching request (default 10000). Raise it only for a request that is known to come late (e.g. a video segment fetched after several seconds of playback)."),
+          .describe("How long to wait for a matching request (default 10000). Set it for any request that is batched, deferred or timer-driven (analytics flush, beacon on pagehide, a video segment fetched after several seconds of playback): flush interval + margin."),
       }),
-      async ({ urlGlob, method, status, responseIncludes, injected, timeoutMs }) => {
+      async ({ urlGlob, method, status, responseIncludes, requestIncludes, injected, timeoutMs }) => {
         try {
-          await session.assertNetwork({ urlGlob, method, status, responseIncludes, injected }, timeoutMs);
+          await session.assertNetwork({ urlGlob, method, status, responseIncludes, requestIncludes, injected }, timeoutMs);
           record({
             kind: "assertNetwork",
             urlGlob,
             method,
             status,
             responseIncludes,
+            ...(requestIncludes?.length ? { requestIncludes } : {}),
             ...(injected !== undefined ? { injected } : {}),
             ...(timeoutMs ? { timeout: timeoutMs } : {}),
           });
