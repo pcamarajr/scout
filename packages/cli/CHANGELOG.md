@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/pcamarajr/scout/compare/scout-v0.19.0...scout-v0.20.0) (2026-12-11)
+
+
+### Features
+
+* **cli:** add touch, history, media, locale and focus primitives ([#84](https://github.com/pcamarajr/scout/issues/84)) ([619bd46](https://github.com/pcamarajr/scout/commit/619bd4689337c7e6f336ed4daab715ace278e638))
+
 ## [0.19.0](https://github.com/pcamarajr/scout/compare/scout-v0.18.0...scout-v0.19.0) (2026-12-01)
 
 
