@@ -2,8 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { mergeCookiesByName, validateCookie } from "./cookies.js";
 import { mergeDevice, validateDevice } from "./device.js";
+import { mergeMedia, validateMedia } from "./media.js";
 import { isEmptyStorage, mergeStorage, validateStorage } from "./storage.js";
-import type { Scenario, ScenarioCookie, ScenarioDevice, ScenarioStorage, Viewport } from "./types.js";
+import type { Scenario, ScenarioCookie, ScenarioDevice, ScenarioMedia, ScenarioStorage, Viewport } from "./types.js";
 
 /** Filesystem/report-safe viewport names (mirrors viewports.ts, kept inline so
  *  config has no Playwright dependency). */
@@ -43,6 +44,12 @@ export interface ScoutProfile {
    * hasTouch? }`; `device` names a Playwright device descriptor.
    */
   device?: ScenarioDevice;
+  /**
+   * Media-feature emulation for every scenario on this profile (the shared
+   * base). A scenario's own `media` merges on top, per field. Shape:
+   * `{ reducedMotion?, colorScheme?, forcedColors?, displayMode? }`.
+   */
+  media?: ScenarioMedia;
 }
 
 export interface ScoutConfig {
@@ -249,4 +256,19 @@ export function resolveDevice(scenario: Scenario, config: ScoutConfig): Scenario
     ? validateDevice(profileRaw, `${CONFIG_FILE} profile "${profileName}" device`)
     : undefined;
   return mergeDevice(profileDevice, scenario.device);
+}
+
+/**
+ * Resolves the media-feature emulation for one scenario: the profile's media
+ * is the shared base, the scenario's own (file frontmatter + section override,
+ * already merged in specs.ts) wins on top, per field. The profile block comes
+ * from JSON, so it is validated here and a bad value fails loud.
+ */
+export function resolveMedia(scenario: Scenario, config: ScoutConfig): ScenarioMedia | undefined {
+  const profileName = scenario.profile;
+  const profileRaw = profileName ? config.profiles[profileName]?.media : undefined;
+  const profileMedia = profileRaw
+    ? validateMedia(profileRaw, `${CONFIG_FILE} profile "${profileName}" media`)
+    : undefined;
+  return mergeMedia(profileMedia, scenario.media);
 }

@@ -4,6 +4,7 @@ import matter from "gray-matter";
 import { SCOUT_DIR } from "./config.js";
 import { mergeCookiesByName, parseCookieList, parseInlineCookies } from "./cookies.js";
 import { mergeDevice, parseDeviceBlock, parseInlineDevice } from "./device.js";
+import { mergeMedia, parseInlineMedia, parseMediaBlock } from "./media.js";
 import { isEmptyStorage, mergeStorage, parseInlineStorage, parseStorageBlock } from "./storage.js";
 import type {
   GeoCoords,
@@ -40,6 +41,7 @@ const OVERRIDE_KEYS = new Set([
   "cookies",
   "storage",
   "device",
+  "media",
   "serviceWorkers",
 ]);
 
@@ -287,6 +289,7 @@ export function parseSpec(specFile: string, root: string, cwd: string): Scenario
   const fileCookies = parseCookieList(data.cookies, relFile);
   const fileStorage = parseStorageBlock(data.storage, relFile);
   const fileDevice = parseDeviceBlock(data.device, `${relFile} frontmatter`);
+  const fileMedia = parseMediaBlock(data.media, `${relFile} frontmatter`);
   const fileServiceWorkers = parseServiceWorkers(data.serviceWorkers, `${relFile} frontmatter`);
 
   const sections = splitSections(content);
@@ -340,6 +343,10 @@ export function parseSpec(specFile: string, root: string, cwd: string): Scenario
     // form names a device only — individual overrides belong in frontmatter.
     const sectionDevice = "device" in overrides ? parseInlineDevice(overrides.device, ctx) : undefined;
     const device: ScenarioDevice | undefined = mergeDevice(fileDevice, sectionDevice);
+    // Per-section media override (inline field=value pairs) wins per field over
+    // the file frontmatter; the profile's media merges under both at launch.
+    const sectionMedia = "media" in overrides ? parseInlineMedia(overrides.media, ctx) : undefined;
+    const media = mergeMedia(fileMedia, sectionMedia);
     const serviceWorkers =
       "serviceWorkers" in overrides ? parseServiceWorkers(overrides.serviceWorkers, ctx) : fileServiceWorkers;
     scenarios.push({
@@ -355,6 +362,7 @@ export function parseSpec(specFile: string, root: string, cwd: string): Scenario
       cookies,
       storage,
       device,
+      ...(media ? { media } : {}),
       ...(serviceWorkers ? { serviceWorkers } : {}),
       file: relFile,
     });

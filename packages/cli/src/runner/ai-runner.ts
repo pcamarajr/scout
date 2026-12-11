@@ -1,6 +1,7 @@
-import { resolveCookies, resolveDevice, resolveStorage, type ScoutConfig } from "../config.js";
+import { resolveCookies, resolveDevice, resolveMedia, resolveStorage, type ScoutConfig } from "../config.js";
 import { inferProvider } from "../credentials.js";
 import { resolveDeviceOptions } from "../device.js";
+import { describeMedia } from "../media.js";
 import type { ResolvedViewport } from "../viewports.js";
 import type { NetworkFaultReport, Scenario, Step, Verdict } from "../types.js";
 import { createScoutTools } from "./agent-tools.js";
@@ -117,6 +118,13 @@ export async function runWithAgent(
     return `Device emulation active (${desc}). The browser reports this environment (user-agent, touch support, device metrics) — verify behavior gated on it (e.g. UI that only appears under a specific device/UA). This is a launch precondition — you cannot and need not change it.`;
   })();
 
+  // Media emulation is applied at context creation; announce it so the agent
+  // knows e.g. reduced motion or an installed-PWA display mode is in effect.
+  const presetMedia = resolveMedia(scenario, config);
+  const mediaInfo = presetMedia
+    ? `Media emulation active (${describeMedia(presetMedia)}). The page sees these media features (reducedMotion/colorScheme/forcedColors in CSS and matchMedia; displayMode through matchMedia and navigator.standalone only). This is a launch precondition — you cannot and need not change it.`
+    : "";
+
   // Touch input: on a touch context the agent must reach touch-only handlers
   // with real TouchEvents (browser_tap/browser_swipe). Mouse drag/wheel never
   // fire them, and a zero-distance drag "tap" can be read as a swipe.
@@ -129,6 +137,7 @@ export async function runWithAgent(
 Target app: ${config.baseUrl}
 ${viewportInfo}
 ${deviceInfo}
+${mediaInfo}
 ${touchInfo}
 ${profileInfo}
 ${envInfo}

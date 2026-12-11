@@ -1,6 +1,6 @@
 ---
 title: "Writing scenarios"
-description: "The .scout.md format: one file per feature, plain-language flows, browser permissions, touch gestures, browser back, multi-tab follows, show/hide (opacity) checks, and console/network assertions — versioned and reviewed like the rest of your tests."
+description: "The .scout.md format: one file per feature, plain-language flows, browser permissions, media features, touch gestures, browser back, multi-tab follows, show/hide (opacity) checks, and console/network assertions — versioned and reviewed like the rest of your tests."
 sidebarLabel: "Writing scenarios"
 order: 4
 group: "Getting started"
@@ -36,7 +36,7 @@ You state what a user can do and what must be true — never how to click it. Th
 
 - Each `##` heading is one scenario. Its **logical slug** is `<file>/<scenario>` (e.g. `paywall/free-user-hits-paywall-on-ep-3`) and must be unique across the suite.
 - **Frontmatter** (YAML, optional): `feature` (defaults to the filename), `profile` (default auth profile for the file), `tags`, `viewports`.
-- **Per-scenario overrides:** `profile:`, `notes:`, `tags:`, `viewports:`, the permission keys (`grantPermissions:`, `denyPermissions:`, `geolocation:`), `cookies:`, `storage:`, and `device:` placed immediately under a heading (before the prose) override the file-level defaults.
+- **Per-scenario overrides:** `profile:`, `notes:`, `tags:`, `viewports:`, the permission keys (`grantPermissions:`, `denyPermissions:`, `geolocation:`), `cookies:`, `storage:`, `device:`, `media:`, and `serviceWorkers:` placed immediately under a heading (before the prose) override the file-level defaults.
 - **Body = flow + expected behavior, in plain language.** Describe what the user does and what must (or must not) be true. No CSS selectors, no Playwright code — the agent discovers the real elements at run time and records them.
 - A `.scout.md` whose every `##` lives inside a fenced ```` ``` ```` block parses as **zero scenarios** (that's how `example.scout.md` documents the format without polluting the suite).
 - Duplicate headings in a file, or a scenario with no body text, are hard errors.
@@ -189,6 +189,40 @@ Open the app; the native install banner appears instead.
 - **Composes over the viewport:** the resolved device layers on top of the run's viewport — its `viewport`/UA/`isMobile`/`hasTouch`/`deviceScaleFactor` win over the viewport's. The named viewport still determines which sizes the scenario fans out in and the run identity (`<slug>@<viewport>`).
 - **Not secrets:** these fields are plain values, so there is no `$ENV:VAR` resolution (unlike cookies/storage).
 - **Fail-fast:** an unknown field, an unknown device name, or a bad shape is a hard error at parse — a silently ignored device would produce a misleading verdict.
+
+## Media features (reduced motion, color scheme, display mode)
+
+Some UI depends on **CSS media features** the user's device reports: a logo that stops animating under *reduce motion*, a dark theme, a splash screen that only runs when the app is installed as a PWA (`display-mode: standalone`). Declare `media:` and scout emulates them at browser launch, for both the AI run and replay. Like `device:`, it's a context-creation parameter, never a recorded step.
+
+| Field | Values | Emulates |
+|---|---|---|
+| `reducedMotion` | `reduce`, `no-preference` | `prefers-reduced-motion` |
+| `colorScheme` | `light`, `dark`, `no-preference` | `prefers-color-scheme` |
+| `forcedColors` | `active`, `none` | `forced-colors` |
+| `displayMode` | `browser`, `standalone`, `minimal-ui`, `fullscreen` | `display-mode` (see the caveat below) |
+
+Two forms. In the **frontmatter** (file default) or a **profile** (shared base in [`scout.config.json`](/docs/config/)), `media:` is an object; the per-`##` override is one line of `field=value` pairs:
+
+```markdown
+---
+feature: Installed app
+media:
+  displayMode: standalone        # file default: running as an installed PWA
+---
+
+## Splash plays when the installed app opens
+Open the home page. The splash overlay appears, fades out and leaves the page.
+
+## Static logo under reduced motion
+media: reducedMotion=reduce, displayMode=browser
+
+Open the home page. The logo is shown without its flame animation.
+```
+
+- **Merge:** a profile's media is the base; the file frontmatter and then the per-scenario override win, **per field** (the second scenario above runs with `displayMode=browser` and `reducedMotion=reduce`).
+- **`reducedMotion`, `colorScheme`, `forcedColors`** use the browser's native emulation: CSS `@media` rules and `matchMedia()` both see them, in every tab.
+- **`displayMode` caveat:** Chromium can't emulate `display-mode`, so scout shims `window.matchMedia()` before any page script (compound queries and change listeners work; `.media` reports your original query) and, for `standalone`, sets `navigator.standalone = true`. **Script checks see it; CSS `@media (display-mode: …)` rules do not.** If the app styles standalone mode in CSS only, assert what its script does instead.
+- **Fail-fast:** an unknown field or value is a hard error at parse.
 
 ## Touch gestures (tap and swipe)
 

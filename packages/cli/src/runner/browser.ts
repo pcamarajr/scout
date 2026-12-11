@@ -17,11 +17,13 @@ import type {
   PermissionPolicy,
   ScenarioCookie,
   ScenarioDevice,
+  ScenarioMedia,
   ScenarioStorage,
   Step,
   Target,
 } from "../types.js";
 import { resolveDeviceOptions } from "../device.js";
+import { displayModeShim } from "../media.js";
 import type { ResolvedViewport } from "../viewports.js";
 import { assembleTarget, buildLadderCandidates, runWithFallback, type LadderInfo } from "./selector-ladder.js";
 import {
@@ -143,6 +145,12 @@ export interface LaunchOptions {
    * `failNetwork`) never sees requests a service worker handles.
    */
   serviceWorkers?: "allow" | "block";
+  /**
+   * Media-feature emulation (profile + scenario, already merged). Native
+   * emulation for reducedMotion/colorScheme/forcedColors at `newContext()`;
+   * a matchMedia init-script for displayMode (Chromium can't emulate it).
+   */
+  media?: ScenarioMedia;
 }
 
 /**
@@ -462,7 +470,15 @@ export class BrowserSession {
       ...(opts.recordVideo ? { recordVideo: { dir: opts.runDir, size } } : {}),
       // Only when asked: existing scenarios keep Playwright's default.
       ...(opts.serviceWorkers === "block" ? { serviceWorkers: "block" as const } : {}),
+      // Native media emulation: CSS @media rules and matchMedia() both see it,
+      // in every page of the context (popups included).
+      ...(opts.media?.reducedMotion ? { reducedMotion: opts.media.reducedMotion } : {}),
+      ...(opts.media?.colorScheme ? { colorScheme: opts.media.colorScheme } : {}),
+      ...(opts.media?.forcedColors ? { forcedColors: opts.media.forcedColors } : {}),
     });
+    // display-mode has no native emulation in Chromium: shim matchMedia before
+    // any page script, in every page of the context.
+    if (opts.media?.displayMode) await context.addInitScript(displayModeShim(opts.media.displayMode));
     // Deny stub must run before any page script and in every page (incl. popups).
     if (perm?.deny?.length) await context.addInitScript(denyPermissionsStub(perm.deny));
     // Seed declared cookies before any navigation, so the server reads them on
