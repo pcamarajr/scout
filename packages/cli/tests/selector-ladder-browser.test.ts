@@ -3,9 +3,9 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { chromium } from "playwright";
-import { BrowserSession } from "../src/runner/browser.js";
+import { BrowserSession, closeBrowsers } from "../src/runner/browser.js";
 import type { ResolvedViewport } from "../src/viewports.js";
 import type { Step, Target } from "../src/types.js";
 
@@ -32,6 +32,9 @@ const browserAvailable = await (async () => {
 const SKIP = browserAvailable ? false : "no Chromium available (run `npx playwright install chromium`)";
 
 const VIEWPORT: ResolvedViewport = { name: "desktop", width: 1280, height: 800 };
+
+// The pooled Chromium keeps the event loop alive; without this the file never exits.
+after(() => closeBrowsers());
 
 function startPage(body: string): Promise<{ url: string; close: () => Promise<void> }> {
   const html = `<!doctype html><html><body>${body}</body></html>`;
