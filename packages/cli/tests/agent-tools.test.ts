@@ -69,6 +69,18 @@ function fakeSession(overrides: Partial<Record<string, unknown>> = {}): {
       void calls.push(`assertNoConsoleErrors:${(ignore ?? []).join(",")}`),
     assertConsoleMessage: async (includes: string[], type?: string) =>
       void calls.push(`assertConsoleMessage:${includes.join("+")}:${type ?? "any"}`),
+    tap: async (ref: number) => {
+      calls.push(`tap:${ref}`);
+      return target("Play");
+    },
+    tapSelector: async (sel: { testId?: string; css?: string }) => {
+      calls.push(`tapSelector:${sel.testId ?? ""}:${sel.css ?? ""}`);
+      return { testId: sel.testId!, description: `[data-testid="${sel.testId}"]` };
+    },
+    tapAt: async (x: number, y: number) => void calls.push(`tapAt:${x}:${y}`),
+    swipe: async (fx: number, fy: number, tx: number, ty: number, o?: { durationMs?: number }) =>
+      void calls.push(`swipe:${fx}:${fy}:${tx}:${ty}:${o?.durationMs ?? "default"}`),
+    viewportSize: () => ({ width: 390, height: 844 }),
     tabCount: () => 1,
     switchTab: async (urlGlob?: string) => void calls.push(`switchTab:${urlGlob ?? "newest"}`),
     page: { url: () => "http://localhost:3000/x" },
@@ -124,7 +136,9 @@ test("exposes the browser tools plus scout_verdict", () => {
       "browser_select",
       "browser_set_offline",
       "browser_snapshot",
+      "browser_swipe",
       "browser_switch_tab",
+      "browser_tap",
       "browser_wait_for",
       "browser_wheel",
       "scout_verdict",
@@ -552,4 +566,43 @@ test("browser_set_offline toggles the context and records a setOffline step", as
     { kind: "setOffline", offline: true },
     { kind: "setOffline", offline: false },
   ]);
+});
+
+test("browser_drag refuses a zero-distance drag and points at the tap tools", async () => {
+  const { byName, steps, calls } = harness();
+  const r = await byName("browser_drag").handler({ fromX: 10, fromY: 10, toX: 10, toY: 10 });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /browser_tap/);
+  assert.deepEqual(steps, []);
+  assert.deepEqual(calls, []);
+});
+
+test("browser_tap records a target tap, a selector tap and a point tap", async () => {
+  const { byName, steps, calls } = harness();
+  await byName("browser_tap").handler({ ref: 4 });
+  await byName("browser_tap").handler({ testId: "tap-layer" });
+  await byName("browser_tap").handler({ x: 20, y: 40 });
+  assert.deepEqual(calls, ["tap:4", "tapSelector:tap-layer:", "tapAt:20:40"]);
+  assert.equal(steps[0].kind, "tap");
+  assert.deepEqual(steps[1], { kind: "tap", target: { testId: "tap-layer", description: '[data-testid="tap-layer"]' } });
+  assert.deepEqual(steps[2], { kind: "tap", x: 20, y: 40 });
+});
+
+test("browser_tap needs exactly one way to locate the tap", async () => {
+  const { byName, steps } = harness();
+  assert.equal((await byName("browser_tap").handler({})).isError, true);
+  assert.equal((await byName("browser_tap").handler({ ref: 1, x: 2, y: 3 })).isError, true);
+  assert.equal((await byName("browser_tap").handler({ x: 2 })).isError, true);
+  assert.deepEqual(steps, []);
+});
+
+test("browser_swipe records absolute coordinates for a direction swipe", async () => {
+  const { byName, steps, calls } = harness();
+  await byName("browser_swipe").handler({ direction: "up", distance: 400 });
+  assert.deepEqual(steps, [{ kind: "swipe", fromX: 195, fromY: 622, toX: 195, toY: 222 }]);
+  assert.deepEqual(calls, ["swipe:195:622:195:222:default"]);
+  await byName("browser_swipe").handler({ fromX: 1, fromY: 2, toX: 3, toY: 4, durationMs: 500 });
+  assert.deepEqual(steps[1], { kind: "swipe", fromX: 1, fromY: 2, toX: 3, toY: 4, durationMs: 500 });
+  assert.equal((await byName("browser_swipe").handler({ direction: "up", fromX: 1 })).isError, true);
+  assert.equal((await byName("browser_swipe").handler({ fromX: 1, fromY: 1, toX: 1, toY: 1 })).isError, true);
 });

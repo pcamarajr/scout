@@ -6,6 +6,40 @@ import { relativizeUrl } from "./engines/types.js";
 import { describeStep } from "./script-runner.js";
 import { normalizeNetworkFault } from "./step-schema.js";
 
+/** Direction a finger moves in a swipe; "up" = the finger moves up the screen. */
+export type SwipeDirection = "up" | "down" | "left" | "right";
+
+/**
+ * Turns a direction swipe into absolute viewport coordinates: centered on
+ * (x, y) — the viewport center by default — covering `distance` px (default
+ * half the viewport along the swipe axis), clamped inside the viewport. The
+ * coordinates, not the direction, are recorded, so replay is exact.
+ */
+export function swipeCoordinates(
+  direction: SwipeDirection,
+  viewport: { width: number; height: number },
+  opts: { distance?: number; x?: number; y?: number } = {}
+): { fromX: number; fromY: number; toX: number; toY: number } {
+  const vertical = direction === "up" || direction === "down";
+  const axis = vertical ? viewport.height : viewport.width;
+  const distance = Math.min(opts.distance ?? Math.round(axis / 2), axis - 4);
+  const clampX = (v: number) => Math.round(Math.min(Math.max(v, 2), viewport.width - 2));
+  const clampY = (v: number) => Math.round(Math.min(Math.max(v, 2), viewport.height - 2));
+  const cx = opts.x ?? viewport.width / 2;
+  const cy = opts.y ?? viewport.height / 2;
+  const half = distance / 2;
+  switch (direction) {
+    case "up":
+      return { fromX: clampX(cx), fromY: clampY(cy + half), toX: clampX(cx), toY: clampY(cy - half) };
+    case "down":
+      return { fromX: clampX(cx), fromY: clampY(cy - half), toX: clampX(cx), toY: clampY(cy + half) };
+    case "left":
+      return { fromX: clampX(cx + half), fromY: clampY(cy), toX: clampX(cx - half), toY: clampY(cy) };
+    case "right":
+      return { fromX: clampX(cx - half), fromY: clampY(cy), toX: clampX(cx + half), toY: clampY(cy) };
+  }
+}
+
 /** Normalized result every engine adapter maps into its own SDK shape. */
 export interface ToolResult {
   text: string;
@@ -238,7 +272,7 @@ export function createScoutTools(ctx: ScoutToolContext): ScoutTool[] {
     ),
     define(
       "browser_drag",
-      "Drags the mouse from (fromX, fromY) to (toX, toY) — down, movement in intermediate steps, up. Emulates swipe/drag (advancing an item in a feed, closing a bottom-sheet, slider). Coordinates in px relative to the viewport.",
+      "Drags the MOUSE from (fromX, fromY) to (toX, toY) — down, movement in intermediate steps, up. For mouse-driven drags (a slider, a desktop drag-and-drop). It sends mouse events only: touch-only handlers (ontouchstart, pointer handlers that ignore pointerType \"mouse\") never see it — on a touch viewport use browser_swipe. Never use it to tap: start and end must differ (use browser_click, browser_click_selector or browser_tap). Coordinates in px relative to the viewport.",
       z.object({
         fromX: z.number().int(),
         fromY: z.number().int(),
@@ -247,9 +281,101 @@ export function createScoutTools(ctx: ScoutToolContext): ScoutTool[] {
       }),
       async ({ fromX, fromY, toX, toY }) => {
         try {
+          // A zero-distance drag is a "tap" a gesture layer may read as a swipe
+          // (and advance a feed). Refuse it and point at the right tools.
+          if (fromX === toX && fromY === toY) {
+            return fail(
+              new Error(
+                "browser_drag needs different start and end points. To tap, use browser_tap (touch viewports), browser_click or browser_click_selector."
+              )
+            );
+          }
           await session.drag(fromX, fromY, toX, toY);
           record({ kind: "drag", fromX, fromY, toX, toY });
           return ok(await afterAction());
+        } catch (e) {
+          return fail(e);
+        }
+      }
+    ),
+    define(
+      "browser_tap",
+      [
+        "Taps with a REAL TOUCH (touchstart/touchend, pointerType \"touch\", then the click the browser synthesizes) — use it instead of a click on touch viewports when the UI reacts to touch (tap-to-play/pause layers, touch-only controls).",
+        "Locate the target in exactly ONE way: ref (from the snapshot), testId/css (elements with no [ref], like a gesture/tap layer), or x+y viewport coordinates (\"tap an empty area\": it hits whatever is on top at that point, like a finger).",
+        "Needs a touch-enabled context (mobile/tablet viewport or a touch device); otherwise it fails and says so. Becomes a deterministic tap step.",
+      ].join(" "),
+      z.object({
+        ref: z.number().int().optional().describe("Numeric ref from the snapshot"),
+        testId: z.string().optional().describe("data-testid of an element with no [ref], e.g. \"tap-layer\""),
+        css: z.string().optional().describe("CSS selector, only when there is no data-testid"),
+        x: z.number().int().optional().describe("Viewport X to tap (with y)"),
+        y: z.number().int().optional().describe("Viewport Y to tap (with x)"),
+      }),
+      async ({ ref, testId, css, x, y }) => {
+        try {
+          const forms = [ref !== undefined, Boolean(testId || css), x !== undefined || y !== undefined].filter(Boolean);
+          if (forms.length !== 1) return fail(new Error("Locate the tap in exactly one way: ref, testId/css, or x+y."));
+          if ((x === undefined) !== (y === undefined)) return fail(new Error("Provide both x and y."));
+          const before = session.tabCount();
+          let step: Step;
+          if (ref !== undefined) step = { kind: "tap", target: await session.tap(ref) };
+          else if (testId || css) step = { kind: "tap", target: await session.tapSelector({ testId, css }) };
+          else {
+            await session.tapAt(x as number, y as number);
+            step = { kind: "tap", x: x as number, y: y as number };
+          }
+          record(step);
+          const opened =
+            session.tabCount() > before
+              ? "\n\n⚠️ A new tab was opened by this tap. Use browser_switch_tab to interact with it before continuing."
+              : "";
+          return ok(`${describeStep(step)}: done.${opened}\n\n${await afterAction()}`);
+        } catch (e) {
+          return fail(e);
+        }
+      }
+    ),
+    define(
+      "browser_swipe",
+      [
+        "Swipes with REAL TOUCH EVENTS (touchstart, several touchmove, touchend) — for touch gesture UIs: a vertical video feed, a carousel, a swipe-to-dismiss sheet, pull-to-refresh.",
+        "Give a direction (the way the FINGER moves: \"up\" = next item in a vertical feed, \"left\" = next card in a carousel), optionally with distance (px, default half the viewport) and the x/y center of the gesture; or give exact fromX/fromY/toX/toY.",
+        "Prefer it over browser_drag/browser_wheel on touch viewports: those send MOUSE events, which touch-only handlers ignore.",
+        "If the swipe should navigate, assert the result RIGHT AFTER it (browser_assert urlContains) so an unrelated change (an auto-advance, a timer) cannot be mistaken for the gesture's effect.",
+        "Needs a touch-enabled context. Records the absolute coordinates as a deterministic swipe step.",
+      ].join(" "),
+      z.object({
+        direction: z.enum(["up", "down", "left", "right"]).optional().describe("Direction the finger moves"),
+        distance: z.number().int().positive().optional().describe("Swipe length in px (direction form; default half the viewport)"),
+        x: z.number().int().optional().describe("Gesture center X (direction form; default viewport center)"),
+        y: z.number().int().optional().describe("Gesture center Y (direction form; default viewport center)"),
+        fromX: z.number().int().optional(),
+        fromY: z.number().int().optional(),
+        toX: z.number().int().optional(),
+        toY: z.number().int().optional(),
+        durationMs: z.number().int().positive().optional().describe("Gesture duration in ms (default 300; longer = slower swipe)"),
+      }),
+      async ({ direction, distance, x, y, fromX, fromY, toX, toY, durationMs }) => {
+        try {
+          const explicit = [fromX, fromY, toX, toY];
+          const hasExplicit = explicit.some((v) => v !== undefined);
+          if (Boolean(direction) === hasExplicit) {
+            return fail(new Error("Give either direction (with optional distance/x/y) or all of fromX/fromY/toX/toY."));
+          }
+          let coords: { fromX: number; fromY: number; toX: number; toY: number };
+          if (direction) coords = swipeCoordinates(direction, session.viewportSize(), { distance, x, y });
+          else {
+            if (explicit.some((v) => v === undefined)) return fail(new Error("Provide all of fromX/fromY/toX/toY."));
+            coords = { fromX: fromX!, fromY: fromY!, toX: toX!, toY: toY! };
+          }
+          if (coords.fromX === coords.toX && coords.fromY === coords.toY) {
+            return fail(new Error("A swipe needs distance. To tap, use browser_tap."));
+          }
+          await session.swipe(coords.fromX, coords.fromY, coords.toX, coords.toY, { durationMs });
+          const step: Step = { kind: "swipe", ...coords, ...(durationMs ? { durationMs } : {}) };
+          record(step);
+          return ok(`${describeStep(step)}: done.\n\n${await afterAction()}`);
         } catch (e) {
           return fail(e);
         }

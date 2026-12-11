@@ -32,7 +32,7 @@ import {
   type CapturedRequest,
   type ConsoleMessage,
 } from "./network-match.js";
-import { normalizeNetworkFault } from "./step-schema.js";
+import { DEFAULT_SWIPE_DURATION_MS, DEFAULT_SWIPE_STEPS, normalizeNetworkFault } from "./step-schema.js";
 
 /** A request's body (postData), capped at REQUEST_BODY_CAP; "" when none or unreadable. */
 function requestBody(req: Request): string {
@@ -384,6 +384,13 @@ export class BrowserSession {
   /** Testid attribute the selector ladder reads and `getByTestId` matches. */
   private readonly testIdAttr: string;
 
+  /**
+   * True when the context emulates a touch screen (the viewport's or the
+   * device's `hasTouch`). `tap`/`swipe` refuse to run without it, with an
+   * error that says how to enable it, instead of silently doing nothing.
+   */
+  touchEnabled = false;
+
   /** `failNetwork` faults in install order. No route exists until one is installed. */
   private faults: ActiveFault[] = [];
   /**
@@ -479,6 +486,7 @@ export class BrowserSession {
     await context.tracing.start({ screenshots: true, snapshots: true, sources: false });
     const page = await context.newPage();
     const session = new BrowserSession(context, page, opts, videoEpoch);
+    session.touchEnabled = hasTouch === true;
     session.trackPage(page); // first page: registered before context.on("page")
     context.on("page", (p) => session.trackPage(p)); // popups/new tabs
     return session;
@@ -898,6 +906,85 @@ export class BrowserSession {
     await this.page.mouse.up();
   }
 
+  /** Throws a clear, actionable error when the context has no touch support. */
+  private requireTouch(action: string): void {
+    if (this.touchEnabled) return;
+    throw new Error(
+      `${action} needs touch input, but this browser context has no touch support. Run the scenario in a touch viewport (viewports: [mobile] or [tablet]) or declare a touch device (device: iPhone 13, or a device block with hasTouch: true).`
+    );
+  }
+
+  /** The live viewport size (falls back to the resolved viewport). */
+  viewportSize(): { width: number; height: number } {
+    return this.page.viewportSize() ?? { width: this.opts.viewport.width, height: this.opts.viewport.height };
+  }
+
+  /**
+   * Taps the element behind a snapshot ref with a real touch (touchstart →
+   * touchend → synthesized click, pointerType "touch"). Records the same
+   * ladder Target a click would, so replay gets the same fallbacks.
+   */
+  async tap(ref: number): Promise<Target> {
+    this.requireTouch("tap");
+    const { locator, target } = await this.resolveRef(ref, "click");
+    await locator.tap();
+    return target;
+  }
+
+  /** Taps an element located by data-testid or CSS (role-less layers), via the ladder. */
+  async tapSelector(sel: { testId?: string; css?: string }): Promise<Target> {
+    this.requireTouch("tap");
+    const base = buildSelectorTarget(sel);
+    const info = await this.ladderInfoFor(base);
+    const target = info ? await this.resolveTarget(info, { allowAncestorTestId: true }) : base;
+    await this.targetLocator(target).tap();
+    return target;
+  }
+
+  /**
+   * Taps at viewport coordinates. Hits whatever is on top at that point, as a
+   * real finger would — the way to tap "an empty area" of a gesture layer.
+   */
+  async tapAt(x: number, y: number): Promise<void> {
+    this.requireTouch("tap");
+    await this.page.touchscreen.tap(x, y);
+  }
+
+  /**
+   * Swipes with real TouchEvents through CDP `Input.dispatchTouchEvent`:
+   * touchStart at the start point, `steps` touchMove events evenly spaced in
+   * time and distance over `durationMs`, then touchEnd. Mouse-based drag and
+   * wheel never reach `ontouchstart`/`touchmove` handlers (or pointer handlers
+   * that ignore pointerType "mouse"); this does. Chromium only, like Scout.
+   */
+  async swipe(
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    opts: { durationMs?: number; steps?: number } = {}
+  ): Promise<void> {
+    this.requireTouch("swipe");
+    const steps = opts.steps ?? DEFAULT_SWIPE_STEPS;
+    const interval = (opts.durationMs ?? DEFAULT_SWIPE_DURATION_MS) / steps;
+    const point = (x: number, y: number) => [{ x, y, id: 0, radiusX: 1, radiusY: 1, force: 1 }];
+    const cdp = await this.context.newCDPSession(this.page);
+    try {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: point(fromX, fromY) });
+      for (let i = 1; i <= steps; i++) {
+        await this.page.waitForTimeout(interval);
+        const t = i / steps;
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: point(fromX + (toX - fromX) * t, fromY + (toY - fromY) * t),
+        });
+      }
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } finally {
+      await cdp.detach().catch(() => {});
+    }
+  }
+
   async waitForText(text: string, timeout = STEP_TIMEOUT): Promise<void> {
     await this.page.getByText(text).first().waitFor({ state: "visible", timeout });
   }
@@ -1271,6 +1358,17 @@ export class BrowserSession {
         return this.wheel(step.deltaX, step.deltaY, step.x, step.y);
       case "drag":
         return this.drag(step.fromX, step.fromY, step.toX, step.toY);
+      case "tap":
+        if (step.target) {
+          this.requireTouch("tap");
+          return this.actWithFallback(step.target, (loc) => loc.tap(), onFallback);
+        }
+        return this.tapAt(step.x as number, step.y as number);
+      case "swipe":
+        return this.swipe(step.fromX, step.fromY, step.toX, step.toY, {
+          durationMs: step.durationMs,
+          steps: step.steps,
+        });
       case "waitForText":
         return this.waitForText(step.text, step.timeout);
       case "waitForUrl":
@@ -1357,9 +1455,13 @@ export class BrowserSession {
    * failure is swallowed so it can never break the demo replay (or the verdict).
    */
   async pointToStep(step: Step, travelMs = 0): Promise<{ x: number; y: number } | null> {
-    if (step.kind !== "click" && step.kind !== "fill" && step.kind !== "select") return null;
+    const target =
+      step.kind === "click" || step.kind === "fill" || step.kind === "select" || step.kind === "tap"
+        ? step.target
+        : undefined;
+    if (!target) return null;
     try {
-      const box = await this.targetLocator(step.target).boundingBox();
+      const box = await this.targetLocator(target).boundingBox();
       if (!box) return null;
       const x = Math.round(box.x + box.width / 2);
       const y = Math.round(box.y + box.height / 2);

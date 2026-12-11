@@ -106,6 +106,10 @@ export function describeStep(step: Step): string {
       return `scroll (wheel) deltaX=${step.deltaX} deltaY=${step.deltaY}${step.x !== undefined || step.y !== undefined ? ` at (${step.x ?? "center"}, ${step.y ?? "center"})` : ""}`;
     case "drag":
       return `drag from (${step.fromX}, ${step.fromY}) to (${step.toX}, ${step.toY})`;
+    case "tap":
+      return step.target ? `tap ${step.target.description}` : `tap at (${step.x}, ${step.y})`;
+    case "swipe":
+      return `swipe from (${step.fromX}, ${step.fromY}) to (${step.toX}, ${step.toY})${step.durationMs ? ` over ${step.durationMs}ms` : ""}`;
     case "waitForText":
       return `wait for text "${step.text}"${timeoutSuffix(step.timeout)}`;
     case "waitForUrl":

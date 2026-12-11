@@ -299,6 +299,28 @@ export type Step =
   | { kind: "press"; key: string }
   | { kind: "wheel"; deltaX: number; deltaY: number; x?: number; y?: number }
   | { kind: "drag"; fromX: number; fromY: number; toX: number; toY: number }
+  /**
+   * A real touch tap (touchstart/touchend, pointerType "touch", then the
+   * synthesized click). Located by a {@link Target} (recorded through the
+   * selector ladder, replayed with its fallbacks) OR by viewport coordinates
+   * `x`/`y` — exactly one form. Needs a touch-enabled context.
+   */
+  | { kind: "tap"; target?: Target; x?: number; y?: number }
+  /**
+   * A touch swipe: touchStart at (fromX, fromY), `steps` touchMove events
+   * spread over `durationMs` along the straight line, then touchEnd — sent
+   * through CDP `Input.dispatchTouchEvent`, so handlers that track touch
+   * deltas or velocity see a real gesture. Needs a touch-enabled context.
+   */
+  | {
+      kind: "swipe";
+      fromX: number;
+      fromY: number;
+      toX: number;
+      toY: number;
+      durationMs?: number;
+      steps?: number;
+    }
   | { kind: "waitForText"; text: string; timeout?: number }
   | { kind: "waitForUrl"; pattern: string; timeout?: number }
   | { kind: "assertVisible"; text: string; timeout?: number; oneShot?: boolean }

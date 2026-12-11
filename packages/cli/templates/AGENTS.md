@@ -252,6 +252,36 @@ It applies only to requests made after it runs, across every tab, and is removed
 
 For "the connection drops" scenarios (a *check your connection* notice, a paused upload, recovery when it comes back), the agent calls **`browser_set_offline`** with `offline: true`, asserts the offline state, then `offline: false` and asserts the recovery. It records a `setOffline` step (`{ "kind": "setOffline", "offline": true }`) that replays deterministically: the whole browser context goes offline, `navigator.onLine` flips and the page receives the `offline`/`online` events. Use `failNetwork` instead when only some requests should fail.
 
+## Touch gestures (tap and swipe)
+
+On a touch viewport (`mobile`, `tablet`, or a `device:` with touch) some UI only listens to **touch**: a vertical video feed driven by `touchstart`/`touchmove`, a tap-to-play layer that ignores `pointerType: "mouse"`, a swipe-to-dismiss sheet. Mouse drag and wheel never reach those handlers. Describe the gesture in the prose; the agent uses **`browser_tap`** and **`browser_swipe`**, which send real touch input:
+
+```markdown
+## Swiping up opens the next episode
+viewports: [mobile]
+
+Open episode 1 of the example series. Swipe up on the player. The URL
+changes to episode 2 right after the swipe.
+
+## Tapping the player pauses without changing episode
+viewports: [mobile]
+
+Open episode 1 and let it play. Tap an empty area of the player: the
+video pauses and the URL still shows episode 1.
+```
+
+What gets recorded:
+
+- **`tap`** — a real touch (`touchstart` → `touchend`, `pointerType: "touch"`, then the click the browser synthesizes). It finds its element through the same selector ladder as a click (`{ "kind": "tap", "target": { "testId": "player-tap-layer", … } }`) or taps viewport coordinates (`{ "kind": "tap", "x": 195, "y": 300 }`), which hits whatever is on top at that point, like a finger.
+- **`swipe`** — `touchstart`, several `touchmove` events spread over the gesture (default 10 moves in 300 ms), then `touchend`, sent through Chromium's `Input.dispatchTouchEvent`, so handlers that track the touch delta or velocity see a real gesture. The agent can ask for a direction ("up" = the finger moves up, the next item in a vertical feed); the recording always stores absolute coordinates: `{ "kind": "swipe", "fromX": 195, "fromY": 633, "toX": 195, "toY": 211 }` (optional `durationMs`, `steps`).
+
+Rules:
+
+- **Touch context required.** Both steps fail with a clear error on a context without touch (`desktop`). Use `viewports: [mobile]` or a touch `device:`.
+- **Assert right after the gesture.** When a swipe should navigate, the agent asserts the URL immediately after it, so a change caused by something else (an episode auto-advancing, a timer) is never credited to the swipe.
+- **No zero-distance drags.** The agent can't "tap" with a drag whose start and end are the same point (a gesture layer may read it as a swipe); it uses `browser_tap` instead. A recorded `swipe` with no distance is rejected.
+- **No "force" tap.** Scout deliberately has no option that taps or clicks while skipping Playwright's actionability checks. A forced tap would go through an overlay that blocks a real user, which is a false pass. To reach an element under a transparent gesture layer, tap the layer itself (by `data-testid`) or tap coordinates — both behave like a real finger.
+
 ## Clicking role-less elements (by `data-testid`)
 
 `browser_click` only takes a numbered `[ref]` from the accessibility snapshot, so an element with **no ARIA role or name** — a gesture/tap layer, an overlay `<div data-testid="…">`, a purely visual control — never gets a `[ref]` and can't be clicked that way. When you hit one, use **`browser_click_selector`**: it clicks by `data-testid` (**preferred** — stabler than a CSS path) or, if there is none, a `css` selector. It records as a plain deterministic `click` step, so replay needs no LLM. Reach for it only for elements the snapshot can't reference; a normal button still goes through `browser_click`.

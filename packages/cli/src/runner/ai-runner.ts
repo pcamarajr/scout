@@ -117,11 +117,19 @@ export async function runWithAgent(
     return `Device emulation active (${desc}). The browser reports this environment (user-agent, touch support, device metrics) — verify behavior gated on it (e.g. UI that only appears under a specific device/UA). This is a launch precondition — you cannot and need not change it.`;
   })();
 
+  // Touch input: on a touch context the agent must reach touch-only handlers
+  // with real TouchEvents (browser_tap/browser_swipe). Mouse drag/wheel never
+  // fire them, and a zero-distance drag "tap" can be read as a swipe.
+  const touchInfo = session.touchEnabled
+    ? "Touch input: this context has a TOUCH SCREEN. For gestures use browser_swipe (real touch events) — browser_drag and browser_wheel send MOUSE events that touch-only handlers ignore. To tap a touch UI (a tap-to-play layer, an empty area of a player) use browser_tap (by ref, testId/css, or x+y). Never emulate a tap with browser_drag."
+    : "Touch input: this context has NO touch screen — browser_tap and browser_swipe are unavailable here; use clicks, browser_drag and browser_wheel.";
+
   const systemPrompt = `You are Scout, a QA agent that verifies scenarios in a real browser.
 
 Target app: ${config.baseUrl}
 ${viewportInfo}
 ${deviceInfo}
+${touchInfo}
 ${profileInfo}
 ${envInfo}
 ${cookieInfo}
@@ -145,7 +153,7 @@ Rules:
 - Elements with NO ARIA role/name never get a numbered [ref] (a gesture/tap layer, an overlay <div> with only a data-testid, a purely visual control). Click them with browser_click_selector (by data-testid, or CSS as a fallback) — don't invent a ref for them.
 - To check an element's VISUAL state rather than its text (a control shown/hidden, an attribute, a computed style), use browser_assert_state. This is the ONLY reliable way to assert opacity-based show/hide: an element with opacity:0 stays in the DOM and Playwright counts it as "visible", so notVisibleText false-passes — assert hasClass "opacity-0" (or computedStyle opacity="0") for hidden, "opacity-100"/opacity="1" for shown.
 - When the scenario scopes a negative check to a region ("no error message inside THIS panel"), pass notVisibleWithinTestId (or notVisibleWithinCss) alongside notVisibleText. Page-wide is the default and is stricter, but it trips when an unrelated component renders the same copy.
-- Gesture-driven UIs (vertical feed, carousel, swipe between items) often don't respond to the keyboard: use browser_wheel (scroll at a position) or browser_drag (point-to-point drag) and check the result in the next snapshot.
+- Gesture-driven UIs (vertical feed, carousel, swipe between items) often don't respond to the keyboard. On a touch screen use browser_swipe (and browser_tap for taps); otherwise browser_wheel (scroll at a position) or browser_drag (point-to-point mouse drag). When a gesture should navigate or change state, assert it RIGHT AFTER the gesture (e.g. browser_assert urlContains), so a change caused by something else (an auto-advance, a timer) is never credited to the gesture.
 - Never use literal secrets: use $ENV:VAR_NAME — it works both in browser_fill and in browser_navigate URLs (e.g. tokens in the query string).
 - Don't re-fill a field you already filled, unless the page cleared the value — each of your actions becomes a step in the recorded script, and duplicate steps are noise that makes replay fragile.
 - To check resilience to a transient network failure (a video segment, an API call that drops), use browser_fail_network right BEFORE the action/moment that issues the request, then let the app retry and assert the recovered state. Then prove the fault fired with browser_assert_network injected=true. A fault that never matches fails the run, so do not arm it after the request already happened.

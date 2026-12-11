@@ -10,6 +10,8 @@ export const STEP_KINDS: ReadonlySet<Step["kind"]> = new Set<Step["kind"]>([
   "press",
   "wheel",
   "drag",
+  "tap",
+  "swipe",
   "waitForText",
   "waitForUrl",
   "assertVisible",
@@ -92,6 +94,43 @@ export function normalizeNetworkFault(raw: unknown, ctx = "failNetwork"): Networ
   };
 }
 
+const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** Default length of a recorded swipe gesture, in ms. */
+export const DEFAULT_SWIPE_DURATION_MS = 300;
+/** Default number of touchMove events in a swipe. */
+export const DEFAULT_SWIPE_STEPS = 10;
+
+/**
+ * Validates a `tap` step: exactly one of `target` or the `x`/`y` pair.
+ * Returns an error message, or "" when the step is valid.
+ */
+export function invalidTap(o: Record<string, unknown>): string {
+  const hasTarget = o.target !== undefined;
+  const hasPoint = o.x !== undefined || o.y !== undefined;
+  if (hasTarget === hasPoint) return 'set exactly one of "target" or "x"/"y".';
+  if (hasTarget && (o.target === null || typeof o.target !== "object")) return '"target" must be an object.';
+  if (hasPoint && !(isFiniteNumber(o.x) && isFiniteNumber(o.y))) return '"x" and "y" must both be numbers.';
+  return "";
+}
+
+/**
+ * Validates a `swipe` step. A swipe with no distance is a tap in disguise —
+ * the very mistake that makes a gesture layer read a "tap" as a swipe — so it
+ * is rejected. Returns an error message, or "" when the step is valid.
+ */
+export function invalidSwipe(o: Record<string, unknown>): string {
+  for (const k of ["fromX", "fromY", "toX", "toY"]) {
+    if (!isFiniteNumber(o[k])) return `"${k}" must be a number.`;
+  }
+  if (o.fromX === o.toX && o.fromY === o.toY) return "start and end are the same point; use a tap step instead.";
+  if (o.durationMs !== undefined && !isPositiveInt(o.durationMs)) return '"durationMs" must be a positive integer.';
+  if (o.steps !== undefined && !(isPositiveInt(o.steps) && (o.steps as number) >= 2)) {
+    return '"steps" must be an integer >= 2.';
+  }
+  return "";
+}
+
 /**
  * Parses a recorded script (`.scout/scripts/<slug>@<viewport>.json`). Every
  * step must name a known kind — an unknown one used to fall through replay as
@@ -113,6 +152,10 @@ export function parseSteps(raw: unknown, source = "script"): Step[] {
     if (kind === "failNetwork") return { kind, ...normalizeNetworkFault(step, `${ctx} (failNetwork)`) };
     if (kind === "setOffline" && typeof (step as { offline?: unknown }).offline !== "boolean") {
       throw new Error(`${ctx} (setOffline): "offline" must be true or false.`);
+    }
+    if (kind === "tap" || kind === "swipe") {
+      const bad = kind === "tap" ? invalidTap(step as Record<string, unknown>) : invalidSwipe(step as Record<string, unknown>);
+      if (bad) throw new Error(`${ctx} (${kind}): ${bad}`);
     }
     if (kind === "assertNetwork") {
       const timeout = (step as { timeout?: unknown }).timeout;

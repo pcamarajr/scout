@@ -10,6 +10,7 @@ Scout is self-healing browser QA. You write a scenario in one sentence; an AI ag
 - ✍️ **Author in one sentence** — no selectors, no code. Just the flow and what should happen.
 - 🤖 **Verified in a real browser** — an agent judges behavior ("the paywall must *not* appear"), not just clicks.
 - 🌐 **Sees console & network** — assert "no console errors" or "a POST to `/api/checkout` returned 2xx" — not just the visible DOM.
+- 👆 **Real touch gestures** — tap and swipe with real touch events on mobile viewports, for feeds, carousels and tap layers that ignore the mouse. Replays deterministically.
 - 💥 **Simulates network failures** — abort or 5xx the next video segment / API call, then verify the app recovers — or take the browser offline and back. Replays deterministically.
 - ⚡ **Replays for free** — recorded runs are pure Playwright. ~zero cost, seconds per scenario, CI-ready.
 - 🎯 **Records stable selectors** — a preference ladder (data-testid → id → role+name → text → positional CSS) picks the sturdiest handle that uniquely matches, warns *at record time* when only a fragile positional selector was available, and stores fallbacks it retries deterministically on replay.

@@ -1,6 +1,6 @@
 ---
 title: "Writing scenarios"
-description: "The .scout.md format: one file per feature, plain-language flows, browser permissions, multi-tab follows, show/hide (opacity) checks, and console/network assertions — versioned and reviewed like the rest of your tests."
+description: "The .scout.md format: one file per feature, plain-language flows, browser permissions, touch gestures, multi-tab follows, show/hide (opacity) checks, and console/network assertions — versioned and reviewed like the rest of your tests."
 sidebarLabel: "Writing scenarios"
 order: 4
 group: "Getting started"
@@ -189,6 +189,36 @@ Open the app; the native install banner appears instead.
 - **Composes over the viewport:** the resolved device layers on top of the run's viewport — its `viewport`/UA/`isMobile`/`hasTouch`/`deviceScaleFactor` win over the viewport's. The named viewport still determines which sizes the scenario fans out in and the run identity (`<slug>@<viewport>`).
 - **Not secrets:** these fields are plain values, so there is no `$ENV:VAR` resolution (unlike cookies/storage).
 - **Fail-fast:** an unknown field, an unknown device name, or a bad shape is a hard error at parse — a silently ignored device would produce a misleading verdict.
+
+## Touch gestures (tap and swipe)
+
+On a touch viewport (`mobile`, `tablet`, or a `device:` with touch) some UI only listens to **touch**: a vertical video feed driven by `touchstart`/`touchmove`, a tap-to-play layer that ignores `pointerType: "mouse"`, a swipe-to-dismiss sheet. Mouse drag and wheel never reach those handlers. Describe the gesture in the prose and the agent uses real touch input:
+
+```markdown
+## Swiping up opens the next episode
+viewports: [mobile]
+
+Open episode 1 of the example series. Swipe up on the player. The URL
+changes to episode 2 right after the swipe.
+
+## Tapping the player pauses without changing episode
+viewports: [mobile]
+
+Open episode 1 and let it play. Tap an empty area of the player: the
+video pauses and the URL still shows episode 1.
+```
+
+What gets recorded:
+
+- **`tap`** — a real touch (`touchstart` → `touchend`, `pointerType: "touch"`, then the click the browser synthesizes). It finds its element through the same selector ladder as a click (`{ "kind": "tap", "target": { "testId": "player-tap-layer", … } }`) or taps viewport coordinates (`{ "kind": "tap", "x": 195, "y": 300 }`), which hits whatever is on top at that point, like a finger.
+- **`swipe`** — `touchstart`, several `touchmove` events spread over the gesture (default 10 moves in 300 ms), then `touchend`, sent through Chromium's `Input.dispatchTouchEvent`, so handlers that track the touch delta or velocity see a real gesture. The agent can ask for a direction ("up" = the finger moves up, the next item in a vertical feed); the recording always stores absolute coordinates: `{ "kind": "swipe", "fromX": 195, "fromY": 633, "toX": 195, "toY": 211 }` (optional `durationMs`, `steps`).
+
+Rules:
+
+- **Touch context required.** Both steps fail with a clear error on a context without touch (`desktop`). Use `viewports: [mobile]` or a touch `device:`.
+- **Assert right after the gesture.** When a swipe should navigate, the agent asserts the URL immediately after it, so a change caused by something else (an episode auto-advancing, a timer) is never credited to the swipe.
+- **No zero-distance drags.** The agent can't "tap" with a drag whose start and end are the same point (a gesture layer may read it as a swipe); it uses `browser_tap` instead. A recorded `swipe` with no distance is rejected.
+- **No "force" tap.** Scout deliberately has no option that taps or clicks while skipping Playwright's actionability checks. A forced tap would go through an overlay that blocks a real user, which is a false pass. To reach an element under a transparent gesture layer, tap the layer itself (by `data-testid`) or tap coordinates — both behave like a real finger.
 
 ## Flows that open a new tab
 
