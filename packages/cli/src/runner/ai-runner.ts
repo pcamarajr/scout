@@ -1,6 +1,7 @@
 import { resolveCookies, resolveDevice, resolveMedia, resolveStorage, type ScoutConfig } from "../config.js";
 import { inferProvider } from "../credentials.js";
 import { resolveDeviceOptions } from "../device.js";
+import { resolveLocale } from "../locale.js";
 import { describeMedia } from "../media.js";
 import type { ResolvedViewport } from "../viewports.js";
 import type { NetworkFaultReport, Scenario, Step, Verdict } from "../types.js";
@@ -125,6 +126,12 @@ export async function runWithAgent(
     ? `Media emulation active (${describeMedia(presetMedia)}). The page sees these media features (reducedMotion/colorScheme/forcedColors in CSS and matchMedia; displayMode through matchMedia and navigator.standalone only). This is a launch precondition — you cannot and need not change it.`
     : "";
 
+  // A per-scenario browser language is a precondition (e.g. "a Spanish browser").
+  const presetLocale = scenario.locale || scenario.languages ? resolveLocale(scenario, config.locale) : undefined;
+  const localeInfo = presetLocale
+    ? `Browser language: ${presetLocale.locale}${presetLocale.languages ? ` (navigator.languages and Accept-Language: ${presetLocale.languages.join(", ")})` : ""}. This is a launch precondition — you cannot and need not change it.`
+    : "";
+
   // Touch input: on a touch context the agent must reach touch-only handlers
   // with real TouchEvents (browser_tap/browser_swipe). Mouse drag/wheel never
   // fire them, and a zero-distance drag "tap" can be read as a swipe.
@@ -138,6 +145,7 @@ Target app: ${config.baseUrl}
 ${viewportInfo}
 ${deviceInfo}
 ${mediaInfo}
+${localeInfo}
 ${touchInfo}
 ${profileInfo}
 ${envInfo}

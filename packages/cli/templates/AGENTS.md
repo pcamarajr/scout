@@ -53,9 +53,9 @@ Logged-in subscriber opens ep 3; the episode plays with no paywall.
 
 Rules that matter when you author:
 
-- **Frontmatter** (YAML, optional): `feature` (defaults to the filename), `profile` (default auth profile), `tags`, `viewports`, `cookies`, `storage`, `device`, `media`, `serviceWorkers`.
+- **Frontmatter** (YAML, optional): `feature` (defaults to the filename), `profile` (default auth profile), `tags`, `viewports`, `cookies`, `storage`, `device`, `media`, `locale`, `languages`, `serviceWorkers`.
 - **Each `## heading` is one scenario.** Its logical slug is `<file-slug>/<scenario-slug>` (e.g. `paywall/free-user-hits-paywall-on-ep-3`) and must be unique across the suite. Duplicate headings in a file, or a scenario with no body text, are hard errors.
-- **Per-scenario overrides:** immediately under a heading you may place `profile:`, `notes:`, `tags:`, `viewports:`, `grantPermissions:`, `denyPermissions:`, `geolocation:`, `cookies:`, `storage:`, `device:`, `media:`, and `serviceWorkers:` lines (before the prose) to override the file-level defaults.
+- **Per-scenario overrides:** immediately under a heading you may place `profile:`, `notes:`, `tags:`, `viewports:`, `grantPermissions:`, `denyPermissions:`, `geolocation:`, `cookies:`, `storage:`, `device:`, `media:`, `locale:`, `languages:`, and `serviceWorkers:` lines (before the prose) to override the file-level defaults.
 - **Body = flow + expected behavior, in plain language.** Describe what the user does and what must (or must not) be true. No CSS selectors, no Playwright code — the agent discovers the real elements at run time and records them.
 - A `.scout.md` whose every `##` lives inside a fenced ```` ``` ```` block parses as **zero scenarios** (that is how `example.scout.md` documents the format without polluting the suite).
 
@@ -251,6 +251,32 @@ It applies only to requests made after it runs, across every tab, and is removed
 ## Going offline
 
 For "the connection drops" scenarios (a *check your connection* notice, a paused upload, recovery when it comes back), the agent calls **`browser_set_offline`** with `offline: true`, asserts the offline state, then `offline: false` and asserts the recovery. It records a `setOffline` step (`{ "kind": "setOffline", "offline": true }`) that replays deterministically: the whole browser context goes offline, `navigator.onLine` flips and the page receives the `offline`/`online` events. Use `failNetwork` instead when only some requests should fail.
+
+## Browser language (locale)
+
+`scout.config.json` `locale` sets the browser language for every scenario (default `pt-BR`). When a flow depends on the visitor's language — a "this site is available in Spanish" suggestion, a redirect to a localized path — a scenario can declare its own:
+
+```markdown
+---
+feature: Language suggestion
+locale: en-US                 # file default: an English browser
+---
+
+## English browser sees no suggestion
+Open the home page. No language suggestion appears.
+
+## Spanish browser is offered the Spanish site
+locale: es-ES
+languages: es-ES, es
+
+Open the home page. A suggestion in Spanish appears and links to /es.
+```
+
+- **`locale`** — one language tag (`en`, `en-US`, `pt-BR`, `es-419`). It sets `navigator.language`, the default `Intl` locale and the `Accept-Language` header.
+- **`languages`** (optional) — the preference list, most preferred first, as a YAML list in the frontmatter or a comma-separated override line. It sets `navigator.languages` and a q-weighted `Accept-Language` (`es-ES,es;q=0.9`) on every request, navigations included, in every tab. Without `locale` the first entry is the locale; with both, the list must start with the locale.
+- **Precedence:** a per-scenario line replaces the file frontmatter, which replaces `config.locale`. Both are launch parameters (never recorded steps), so the AI run and replay use the same language.
+- **Fail-fast:** a malformed tag, an empty list, or a list that doesn't start with the locale is a hard error at parse.
+- **Caveat:** with `languages`, the default `Intl` locale can resolve to the base language (`es` rather than `es-ES`). Date and number formats rarely differ; when they matter, set `locale` alone.
 
 ## Media features (reduced motion, color scheme, display mode)
 

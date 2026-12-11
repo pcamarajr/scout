@@ -3,6 +3,7 @@ import path from "node:path";
 import { loadConfig, resolveCookies, resolveDevice, resolveMedia, resolveStorage, resolveStorageState, type ScoutConfig } from "./config.js";
 import { detectAiCredentials, inferProvider } from "./credentials.js";
 import { effectiveViewportSize } from "./device.js";
+import { resolveLocale } from "./locale.js";
 import { renderRunReport } from "./report.js";
 import { Store } from "./store.js";
 import { BrowserSession } from "./runner/browser.js";
@@ -67,7 +68,7 @@ export async function runScenario(
       baseUrl: config.baseUrl,
       headless: opts.headed ? false : config.headless,
       storageState,
-      locale: config.locale,
+      ...resolveLocale(scenario, config.locale),
       runDir,
       viewport,
       permissions: scenario.permissions,
@@ -305,7 +306,7 @@ async function recordDemoVideo(
         baseUrl: config.baseUrl,
         headless: config.headless,
         storageState,
-        locale: config.locale,
+        ...resolveLocale(scenario, config.locale),
         runDir,
         viewport,
         recordVideo: true,
@@ -388,7 +389,7 @@ async function runAi(
       baseUrl: config.baseUrl,
       headless: opts.headed ? false : config.headless,
       storageState,
-      locale: config.locale,
+      ...resolveLocale(scenario, config.locale),
       runDir,
       viewport,
       permissions: scenario.permissions,

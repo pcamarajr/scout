@@ -89,6 +89,11 @@ export interface LaunchOptions {
   headless: boolean;
   storageState?: string;
   locale?: string;
+  /**
+   * Preferred languages, most preferred first (the scenario's `languages`).
+   * Sets navigator.languages/language and a q-weighted Accept-Language.
+   */
+  languages?: string[];
   runDir: string;
   /**
    * Resolved viewport for this run — sizes the context (and any recorded video)
@@ -457,7 +462,10 @@ export class BrowserSession {
     const hasTouch = dev?.hasTouch ?? vp.hasTouch;
     const userAgent = dev?.userAgent ?? vp.userAgent;
     const context = await browser.newContext({
-      locale: opts.locale ?? "pt-BR",
+      // A language list is passed as a comma-separated locale: Chromium then
+      // reports it in navigator.languages (pages and workers) and sends it,
+      // q-weighted, as Accept-Language on every request, navigations included.
+      locale: opts.languages?.length ? opts.languages.join(",") : (opts.locale ?? "pt-BR"),
       viewport: size,
       ...(deviceScaleFactor != null ? { deviceScaleFactor } : {}),
       ...(isMobile != null ? { isMobile } : {}),

@@ -428,6 +428,20 @@ export interface Scenario {
    */
   media?: ScenarioMedia;
   /**
+   * Browser locale for the scenario (file frontmatter default, per-section
+   * override), overriding `config.locale`. Sets `navigator.language`, the
+   * default `Intl` locale and `Accept-Language`. A context-creation
+   * parameter, never a recorded step.
+   */
+  locale?: string;
+  /**
+   * The browser's preferred languages, most preferred first (file frontmatter
+   * default, per-section override). Sets `navigator.languages` and a
+   * q-weighted `Accept-Language`; when `locale` is omitted it defaults to
+   * the first entry, and when both are set the list must start with it.
+   */
+  languages?: string[];
+  /**
    * Service-worker policy for the scenario's browser context (file frontmatter
    * default, per-section override). Omitted/"allow" = Playwright's default.
    * "block" stops the page from registering service workers — needed when a
