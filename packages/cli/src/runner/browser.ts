@@ -905,6 +905,77 @@ export class BrowserSession {
   }
 
   /**
+   * Resolves the durable Target for an element the agent names by snapshot ref
+   * or by testId/css, through the selector ladder — WITHOUT borrowing an
+   * ancestor's testid: focus and key presses act on the element itself.
+   */
+  async targetFor(sel: { ref?: number; testId?: string; css?: string }): Promise<Target> {
+    if (sel.ref !== undefined) return (await this.resolveRef(sel.ref, "input")).target;
+    const base = buildSelectorTarget(sel);
+    const info = await this.ladderInfoFor(base);
+    return info ? this.resolveTarget(info, { allowAncestorTestId: false }) : base;
+  }
+
+  /** Presses a key ON an element (focuses it first), e.g. Enter in a field. */
+  async pressOn(target: Target, key: string, onFallback?: (note: string) => void): Promise<void> {
+    await this.actWithFallback(target, (loc) => loc.press(key), onFallback);
+  }
+
+  /**
+   * Asserts the target is the focused element — `document.activeElement`,
+   * followed through open shadow roots (Playwright `toBeFocused`). Polls
+   * until it holds or `timeout` elapses. The element is located by the
+   * primary strategy, or the first recorded fallback that resolves when the
+   * primary no longer does (deterministic, no LLM). The failure names the
+   * element that has focus instead.
+   */
+  async assertFocused(target: Target, timeout = STEP_TIMEOUT, onFallback?: (note: string) => void): Promise<void> {
+    const deadline = Date.now() + timeout;
+    let focusedNow = "";
+    let found = false;
+    for (;;) {
+      for (const [i, candidate] of [target, ...(target.fallbacks ?? [])].entries()) {
+        const loc = this.targetLocator(candidate);
+        if (!(await loc.count().catch(() => 0))) continue;
+        found = true;
+        const focused = await loc
+          .evaluate((el) => {
+            let active = document.activeElement;
+            while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+            return active === el;
+          })
+          .catch(() => false);
+        if (focused) {
+          if (i > 0) onFallback?.(`assertFocused resolved ${target.description} via fallback ${candidate.description}`);
+          return;
+        }
+        break; // the element exists but is not focused: keep polling it
+      }
+      if (Date.now() >= deadline) {
+        if (!found) throw new Error(`Element ${target.description} not found within ${timeout}ms.`);
+        focusedNow = await this.describeActiveElement();
+        throw new Error(`Expected ${target.description} to be focused, but focus is on ${focusedNow} (after ${timeout}ms).`);
+      }
+      await this.page.waitForTimeout(100);
+    }
+  }
+
+  /** Short description of the focused element, for assertion failures. */
+  private async describeActiveElement(): Promise<string> {
+    return this.page
+      .evaluate((attr) => {
+        let el = document.activeElement;
+        while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+        if (!el || el === document.body) return "the page body (nothing focused)";
+        const tag = el.tagName.toLowerCase();
+        const testId = el.getAttribute(attr);
+        const label = el.getAttribute("aria-label") || (el as HTMLElement).innerText?.trim().slice(0, 40) || el.getAttribute("name") || "";
+        return `<${tag}${el.id ? ` id="${el.id}"` : ""}${testId ? ` ${attr}="${testId}"` : ""}>${label ? ` "${label}"` : ""}`;
+      }, this.testIdAttr)
+      .catch(() => "an unknown element");
+  }
+
+  /**
    * Dispatches a wheel gesture at (x, y) — viewport center when omitted, since
    * wheel events fire at the current mouse position and (0,0) may sit outside
    * the scroll container the gesture is meant for. The center is derived from
@@ -1416,7 +1487,7 @@ export class BrowserSession {
           onFallback
         );
       case "press":
-        return this.press(step.key);
+        return step.target ? this.pressOn(step.target, step.key, onFallback) : this.press(step.key);
       case "wheel":
         return this.wheel(step.deltaX, step.deltaY, step.x, step.y);
       case "drag":
@@ -1455,6 +1526,8 @@ export class BrowserSession {
           },
           step.timeout
         );
+      case "assertFocused":
+        return this.assertFocused(step.target, step.timeout, onFallback);
       case "assertUrl":
         return this.assertUrl(step.pattern, step.timeout);
       case "assertNetwork":

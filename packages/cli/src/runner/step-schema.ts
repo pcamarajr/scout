@@ -20,6 +20,7 @@ export const STEP_KINDS: ReadonlySet<Step["kind"]> = new Set<Step["kind"]>([
   "assertNotVisible",
   "assertState",
   "assertUrl",
+  "assertFocused",
   "assertNetwork",
   "assertNoConsoleErrors",
   "assertConsoleMessage",
@@ -158,6 +159,13 @@ export function parseSteps(raw: unknown, source = "script"): Step[] {
     if (kind === "tap" || kind === "swipe") {
       const bad = kind === "tap" ? invalidTap(step as Record<string, unknown>) : invalidSwipe(step as Record<string, unknown>);
       if (bad) throw new Error(`${ctx} (${kind}): ${bad}`);
+    }
+    if (kind === "assertFocused") {
+      const o = step as { target?: unknown; timeout?: unknown };
+      if (o.target === null || typeof o.target !== "object") throw new Error(`${ctx} (assertFocused): "target" is required.`);
+      if (o.timeout !== undefined && !(typeof o.timeout === "number" && Number.isInteger(o.timeout) && o.timeout >= 0)) {
+        throw new Error(`${ctx} (assertFocused): "timeout" must be a non-negative integer (ms).`);
+      }
     }
     if (kind === "assertNetwork") {
       const timeout = (step as { timeout?: unknown }).timeout;

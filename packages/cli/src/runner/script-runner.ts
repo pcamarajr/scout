@@ -23,6 +23,7 @@ const ASSERTION_KINDS = new Set<Step["kind"]>([
   "assertNotVisible",
   "assertState",
   "assertUrl",
+  "assertFocused",
   "assertNetwork",
   "assertNoConsoleErrors",
   "assertConsoleMessage",
@@ -101,7 +102,7 @@ export function describeStep(step: Step): string {
     case "select":
       return `select "${step.value}" in ${step.target.description}`;
     case "press":
-      return `press ${step.key}`;
+      return step.target ? `press ${step.key} on ${step.target.description}` : `press ${step.key}`;
     case "wheel":
       return `scroll (wheel) deltaX=${step.deltaX} deltaY=${step.deltaY}${step.x !== undefined || step.y !== undefined ? ` at (${step.x ?? "center"}, ${step.y ?? "center"})` : ""}`;
     case "drag":
@@ -135,6 +136,8 @@ export function describeStep(step: Step): string {
       ].filter(Boolean);
       return `assert state of ${step.target.description}: ${parts.join(", ")}${timeoutSuffix(step.timeout)}`;
     }
+    case "assertFocused":
+      return `assert focus on ${step.target.description}${timeoutSuffix(step.timeout)}`;
     case "assertUrl":
       return `assert URL contains "${step.pattern}"${timeoutSuffix(step.timeout)}`;
     case "assertNetwork":

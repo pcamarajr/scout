@@ -233,12 +233,24 @@ export function createScoutTools(ctx: ScoutToolContext): ScoutTool[] {
     ),
     define(
       "browser_press",
-      "Presses a key (Enter, Escape, Tab, ArrowDown...).",
-      z.object({ key: z.string() }),
-      async ({ key }) => {
+      "Presses a key (Enter, Escape, Tab, ArrowDown...). Without a target it goes to whatever has focus. To press ON a specific element (e.g. Enter inside a field to submit its form, an arrow key on a slider), pass its ref, or testId/css for an element with no [ref] — it is focused first.",
+      z.object({
+        key: z.string(),
+        ref: z.number().int().optional().describe("Element to press the key on (snapshot ref)"),
+        testId: z.string().optional().describe("data-testid of the element to press on (no [ref])"),
+        css: z.string().optional().describe("CSS selector of the element to press on, only when there is no data-testid"),
+      }),
+      async ({ key, ref, testId, css }) => {
         try {
-          await session.press(key);
-          record({ kind: "press", key });
+          if (ref !== undefined && (testId || css)) return fail(new Error("Give either ref or testId/css, not both."));
+          if (ref !== undefined || testId || css) {
+            const target = await session.targetFor({ ref, testId, css });
+            await session.pressOn(target, key);
+            record({ kind: "press", key, target });
+          } else {
+            await session.press(key);
+            record({ kind: "press", key });
+          }
           return ok(await afterAction());
         } catch (e) {
           return fail(e);
@@ -562,6 +574,29 @@ export function createScoutTools(ctx: ScoutToolContext): ScoutTool[] {
             ...(timeoutMs ? { timeout: timeoutMs } : {}),
           });
           return ok("State assertion passed.");
+        } catch (e) {
+          return fail(e);
+        }
+      }
+    ),
+    define(
+      "browser_assert_focused",
+      "Records a check that an element HAS KEYBOARD FOCUS (it is document.activeElement) — for keyboard and accessibility flows: focus moves to the first field when a dialog opens, Enter in a field submits and focus lands on the result, Tab order, focus returns to the trigger when a sheet closes. Locate the element by ref, or testId/css when it has no [ref]. Waits for focus up to timeoutMs (default 10000). On failure the error names the element that has focus instead. Becomes a deterministic test.",
+      z.object({
+        ref: z.number().int().optional().describe("Numeric ref from the snapshot"),
+        testId: z.string().optional().describe("data-testid of the element (no [ref])"),
+        css: z.string().optional().describe("CSS selector, only when there is no data-testid"),
+        timeoutMs: z.number().int().positive().optional().describe("How long to wait for focus (default 10000)"),
+      }),
+      async ({ ref, testId, css, timeoutMs }) => {
+        try {
+          const forms = [ref !== undefined, Boolean(testId || css)].filter(Boolean).length;
+          if (forms !== 1) return fail(new Error("Locate the element in exactly one way: ref, or testId/css."));
+          const target = await session.targetFor({ ref, testId, css });
+          await session.assertFocused(target, timeoutMs);
+          const step: Step = { kind: "assertFocused", target, ...(timeoutMs ? { timeout: timeoutMs } : {}) };
+          record(step);
+          return ok(`Focus assertion passed: ${describeStep(step)}.`);
         } catch (e) {
           return fail(e);
         }

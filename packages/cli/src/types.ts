@@ -320,7 +320,12 @@ export type Step =
   | { kind: "click"; target: Target }
   | { kind: "fill"; target: Target; value: string }
   | { kind: "select"; target: Target; value: string }
-  | { kind: "press"; key: string }
+  /**
+   * Presses a key. With a `target`, the key is pressed ON that element
+   * (focused first, Playwright `locator.press`) — e.g. Enter in a field to
+   * submit its form; without one, on whatever has focus.
+   */
+  | { kind: "press"; key: string; target?: Target }
   | { kind: "wheel"; deltaX: number; deltaY: number; x?: number; y?: number }
   | { kind: "drag"; fromX: number; fromY: number; toX: number; toY: number }
   /**
@@ -359,6 +364,13 @@ export type Step =
   | { kind: "assertNotVisible"; text: string; timeout?: number; target?: Target }
   | ({ kind: "assertState"; target: Target; timeout?: number } & ElementStateMatcher)
   | { kind: "assertUrl"; pattern: string; timeout?: number }
+  /**
+   * Asserts the element is the focused one (`document.activeElement`, through
+   * open shadow roots) — Playwright `toBeFocused` semantics, polled until
+   * `timeout`. Located by a ladder {@link Target}; on replay the first
+   * strategy that resolves is checked.
+   */
+  | { kind: "assertFocused"; target: Target; timeout?: number }
   | ({ kind: "assertNetwork"; timeout?: number } & NetworkMatcher)
   | { kind: "assertNoConsoleErrors"; ignore?: string[] }
   | { kind: "assertConsoleMessage"; includes: string[]; type?: string }

@@ -342,6 +342,27 @@ Rules:
 - **No zero-distance drags.** The agent can't "tap" with a drag whose start and end are the same point (a gesture layer may read it as a swipe); it uses `browser_tap` instead. A recorded `swipe` with no distance is rejected.
 - **No "force" tap.** Scout deliberately has no option that taps or clicks while skipping Playwright's actionability checks. A forced tap would go through an overlay that blocks a real user, which is a false pass. To reach an element under a transparent gesture layer, tap the layer itself (by `data-testid`) or tap coordinates — both behave like a real finger.
 
+## Keyboard focus
+
+Keyboard and accessibility flows depend on **where the focus is**: a dialog moves focus to its first field, Enter in a field submits the form and focus lands on the result, closing a sheet returns focus to the button that opened it. Describe it; the agent presses keys with **`browser_press`** (optionally ON an element) and records **`browser_assert_focused`**:
+
+```markdown
+## Enter submits the sign-up form
+Open the sign-up page, type an email and press Enter in the email field.
+The confirmation message appears and has keyboard focus.
+
+## Arrow keys move the seek slider
+Open episode 1, focus the seek slider and press ArrowRight once. The slider
+keeps focus and moves one 5-second step.
+```
+
+What gets recorded:
+
+- **`assertFocused`** — `{ "kind": "assertFocused", "target": { "testId": "signup-confirmation", … }, "timeout": 3000 }`. Same semantics as Playwright's `toBeFocused`: the element must be `document.activeElement` (followed through open shadow roots), polled until it holds or the timeout ends (default 10 000 ms). The target comes from the selector ladder, so replay tries the recorded fallbacks when the primary selector no longer resolves. A failure names the element that has focus instead.
+- **`press` on an element** — `{ "kind": "press", "key": "Enter", "target": { … } }` focuses that element and presses the key there (a `press` without `target` still goes to whatever has focus).
+
+Focus inside an `<iframe>` is not followed.
+
 ## Going back (browser history)
 
 "Go back" in a scenario means the **browser's Back button**, not navigating to the previous URL. That difference matters for client-side routers: Back fires `popstate` and the router may serve its cache, restore scroll or a sheet, or resume where the user was — a hard navigation to the same URL skips all of that. Headless browsers don't navigate on Alt+Left or Backspace, so the agent has a dedicated tool, **`browser_go_back`** (`forward: true` for Forward):
