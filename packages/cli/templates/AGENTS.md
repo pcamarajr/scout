@@ -282,6 +282,21 @@ Rules:
 - **No zero-distance drags.** The agent can't "tap" with a drag whose start and end are the same point (a gesture layer may read it as a swipe); it uses `browser_tap` instead. A recorded `swipe` with no distance is rejected.
 - **No "force" tap.** Scout deliberately has no option that taps or clicks while skipping Playwright's actionability checks. A forced tap would go through an overlay that blocks a real user, which is a false pass. To reach an element under a transparent gesture layer, tap the layer itself (by `data-testid`) or tap coordinates — both behave like a real finger.
 
+## Going back (browser history)
+
+"Go back" in a scenario means the **browser's Back button**, not navigating to the previous URL. That difference matters for client-side routers: Back fires `popstate` and the router may serve its cache, restore scroll or a sheet, or resume where the user was — a hard navigation to the same URL skips all of that. Headless browsers don't navigate on Alt+Left or Backspace, so the agent has a dedicated tool, **`browser_go_back`** (`forward: true` for Forward):
+
+```markdown
+## Back from the cast list resumes the same episode
+Open episode 3 of the example series, open the cast list, then go back.
+The URL shows episode 3 again and playback resumes where it was.
+```
+
+This records `{ "kind": "goBack" }` (or `{ "kind": "goForward" }`) on the active tab, replayed with the browser's own history traversal. Rules:
+
+- **Fails loudly when there is nothing to go back to** — the first page of a tab (its initial blank page doesn't count) or the end of the history for forward. A step that silently stayed put would let the next assertion check the wrong page.
+- **In-app back arrows are different.** When the scenario names an in-app arrow ("tap the back arrow in the header"), the agent clicks it; "go back" alone means the browser's Back.
+
 ## Clicking role-less elements (by `data-testid`)
 
 `browser_click` only takes a numbered `[ref]` from the accessibility snapshot, so an element with **no ARIA role or name** — a gesture/tap layer, an overlay `<div data-testid="…">`, a purely visual control — never gets a `[ref]` and can't be clicked that way. When you hit one, use **`browser_click_selector`**: it clicks by `data-testid` (**preferred** — stabler than a CSS path) or, if there is none, a `css` selector. It records as a plain deterministic `click` step, so replay needs no LLM. Reach for it only for elements the snapshot can't reference; a normal button still goes through `browser_click`.

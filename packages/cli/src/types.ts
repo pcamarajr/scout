@@ -321,6 +321,14 @@ export type Step =
       durationMs?: number;
       steps?: number;
     }
+  /**
+   * The browser's Back / Forward button on the active tab (history traversal,
+   * `history.back()` semantics) — reaches client-side router caches that a
+   * hard navigation to the previous URL would bypass. Fails when there is no
+   * entry to go to.
+   */
+  | { kind: "goBack" }
+  | { kind: "goForward" }
   | { kind: "waitForText"; text: string; timeout?: number }
   | { kind: "waitForUrl"; pattern: string; timeout?: number }
   | { kind: "assertVisible"; text: string; timeout?: number; oneShot?: boolean }

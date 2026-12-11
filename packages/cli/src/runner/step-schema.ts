@@ -12,6 +12,8 @@ export const STEP_KINDS: ReadonlySet<Step["kind"]> = new Set<Step["kind"]>([
   "drag",
   "tap",
   "swipe",
+  "goBack",
+  "goForward",
   "waitForText",
   "waitForUrl",
   "assertVisible",

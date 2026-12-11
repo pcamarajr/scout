@@ -985,6 +985,45 @@ export class BrowserSession {
     }
   }
 
+  /** The browser's Back button on the active tab. See {@link historyStep}. */
+  async goBack(): Promise<void> {
+    await this.historyStep(-1);
+  }
+
+  /** The browser's Forward button on the active tab. See {@link historyStep}. */
+  async goForward(): Promise<void> {
+    await this.historyStep(1);
+  }
+
+  /**
+   * Traverses the active tab's session history by one entry, like the
+   * browser's Back/Forward buttons — so a client-side router sees a real
+   * `popstate` and serves its cache, which a hard navigation to the previous
+   * URL would bypass. Checks the history first (CDP Page.getNavigationHistory)
+   * so "nothing to go back to" fails loudly instead of silently staying put,
+   * and never treats the tab's initial about:blank as a page to return to.
+   */
+  private async historyStep(delta: -1 | 1): Promise<void> {
+    const cdp = await this.context.newCDPSession(this.page);
+    let target: string | undefined;
+    try {
+      const history = await cdp.send("Page.getNavigationHistory");
+      const entry = history.entries[history.currentIndex + delta];
+      target = entry && entry.url !== "about:blank" ? entry.url : undefined;
+    } finally {
+      await cdp.detach().catch(() => {});
+    }
+    if (!target) {
+      throw new Error(
+        delta < 0
+          ? `Cannot go back: the tab has no previous page in its history (at ${this.page.url()}).`
+          : `Cannot go forward: the tab has no next page in its history (at ${this.page.url()}).`
+      );
+    }
+    if (delta < 0) await this.page.goBack({ waitUntil: "domcontentloaded" });
+    else await this.page.goForward({ waitUntil: "domcontentloaded" });
+  }
+
   async waitForText(text: string, timeout = STEP_TIMEOUT): Promise<void> {
     await this.page.getByText(text).first().waitFor({ state: "visible", timeout });
   }
@@ -1369,6 +1408,10 @@ export class BrowserSession {
           durationMs: step.durationMs,
           steps: step.steps,
         });
+      case "goBack":
+        return this.goBack();
+      case "goForward":
+        return this.goForward();
       case "waitForText":
         return this.waitForText(step.text, step.timeout);
       case "waitForUrl":

@@ -299,6 +299,24 @@ export function createScoutTools(ctx: ScoutToolContext): ScoutTool[] {
       }
     ),
     define(
+      "browser_go_back",
+      "Presses the BROWSER's Back button on the active tab (history.back()), or Forward with forward=true. Use it when the scenario says \"go back\" / \"press back\" — it triggers the app's real back behavior (client-side router cache, popstate, restored state), which navigating to the previous URL or clicking an in-app back arrow does not. Fails if there is no page to go back (or forward) to. Becomes a deterministic goBack/goForward step.",
+      z.object({
+        forward: z.boolean().optional().describe("true = Forward button instead of Back"),
+      }),
+      async ({ forward }) => {
+        try {
+          if (forward) await session.goForward();
+          else await session.goBack();
+          const step: Step = { kind: forward ? "goForward" : "goBack" };
+          record(step);
+          return ok(`${describeStep(step)}: now at ${session.page.url()}.\n\n${await afterAction()}`);
+        } catch (e) {
+          return fail(e);
+        }
+      }
+    ),
+    define(
       "browser_tap",
       [
         "Taps with a REAL TOUCH (touchstart/touchend, pointerType \"touch\", then the click the browser synthesizes) — use it instead of a click on touch viewports when the UI reacts to touch (tap-to-play/pause layers, touch-only controls).",

@@ -110,6 +110,10 @@ export function describeStep(step: Step): string {
       return step.target ? `tap ${step.target.description}` : `tap at (${step.x}, ${step.y})`;
     case "swipe":
       return `swipe from (${step.fromX}, ${step.fromY}) to (${step.toX}, ${step.toY})${step.durationMs ? ` over ${step.durationMs}ms` : ""}`;
+    case "goBack":
+      return "go back (browser history)";
+    case "goForward":
+      return "go forward (browser history)";
     case "waitForText":
       return `wait for text "${step.text}"${timeoutSuffix(step.timeout)}`;
     case "waitForUrl":

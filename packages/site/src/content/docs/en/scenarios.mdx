@@ -1,6 +1,6 @@
 ---
 title: "Writing scenarios"
-description: "The .scout.md format: one file per feature, plain-language flows, browser permissions, touch gestures, multi-tab follows, show/hide (opacity) checks, and console/network assertions — versioned and reviewed like the rest of your tests."
+description: "The .scout.md format: one file per feature, plain-language flows, browser permissions, touch gestures, browser back, multi-tab follows, show/hide (opacity) checks, and console/network assertions — versioned and reviewed like the rest of your tests."
 sidebarLabel: "Writing scenarios"
 order: 4
 group: "Getting started"
@@ -219,6 +219,21 @@ Rules:
 - **Assert right after the gesture.** When a swipe should navigate, the agent asserts the URL immediately after it, so a change caused by something else (an episode auto-advancing, a timer) is never credited to the swipe.
 - **No zero-distance drags.** The agent can't "tap" with a drag whose start and end are the same point (a gesture layer may read it as a swipe); it uses `browser_tap` instead. A recorded `swipe` with no distance is rejected.
 - **No "force" tap.** Scout deliberately has no option that taps or clicks while skipping Playwright's actionability checks. A forced tap would go through an overlay that blocks a real user, which is a false pass. To reach an element under a transparent gesture layer, tap the layer itself (by `data-testid`) or tap coordinates — both behave like a real finger.
+
+## Going back (browser history)
+
+"Go back" in a scenario means the **browser's Back button**, not navigating to the previous URL. That difference matters for client-side routers: Back fires `popstate` and the router may serve its cache, restore scroll or a sheet, or resume where the user was — a hard navigation to the same URL skips all of that. Headless browsers don't navigate on Alt+Left or Backspace, so the agent has a dedicated tool:
+
+```markdown
+## Back from the cast list resumes the same episode
+Open episode 3 of the example series, open the cast list, then go back.
+The URL shows episode 3 again and playback resumes where it was.
+```
+
+This records `{ "kind": "goBack" }` (or `{ "kind": "goForward" }`) on the active tab, replayed with the browser's own history traversal. Rules:
+
+- **Fails loudly when there is nothing to go back to** — the first page of a tab (its initial blank page doesn't count) or the end of the history for forward. A step that silently stayed put would let the next assertion check the wrong page.
+- **In-app back arrows are different.** When the scenario names an in-app arrow ("tap the back arrow in the header"), the agent clicks it; "go back" alone means the browser's Back.
 
 ## Flows that open a new tab
 

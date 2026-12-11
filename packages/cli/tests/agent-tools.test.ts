@@ -81,6 +81,8 @@ function fakeSession(overrides: Partial<Record<string, unknown>> = {}): {
     swipe: async (fx: number, fy: number, tx: number, ty: number, o?: { durationMs?: number }) =>
       void calls.push(`swipe:${fx}:${fy}:${tx}:${ty}:${o?.durationMs ?? "default"}`),
     viewportSize: () => ({ width: 390, height: 844 }),
+    goBack: async () => void calls.push("goBack"),
+    goForward: async () => void calls.push("goForward"),
     tabCount: () => 1,
     switchTab: async (urlGlob?: string) => void calls.push(`switchTab:${urlGlob ?? "newest"}`),
     page: { url: () => "http://localhost:3000/x" },
@@ -129,6 +131,7 @@ test("exposes the browser tools plus scout_verdict", () => {
       "browser_drag",
       "browser_fail_network",
       "browser_fill",
+      "browser_go_back",
       "browser_inspect_logs",
       "browser_navigate",
       "browser_press",
@@ -605,4 +608,23 @@ test("browser_swipe records absolute coordinates for a direction swipe", async (
   assert.deepEqual(steps[1], { kind: "swipe", fromX: 1, fromY: 2, toX: 3, toY: 4, durationMs: 500 });
   assert.equal((await byName("browser_swipe").handler({ direction: "up", fromX: 1 })).isError, true);
   assert.equal((await byName("browser_swipe").handler({ fromX: 1, fromY: 1, toX: 1, toY: 1 })).isError, true);
+});
+
+test("browser_go_back records goBack, or goForward with forward=true", async () => {
+  const { byName, steps, calls } = harness();
+  await byName("browser_go_back").handler({});
+  await byName("browser_go_back").handler({ forward: true });
+  assert.deepEqual(steps, [{ kind: "goBack" }, { kind: "goForward" }]);
+  assert.deepEqual(calls, ["goBack", "goForward"]);
+});
+
+test("browser_go_back with nothing to go back to is an error and records nothing", async () => {
+  const { byName, steps } = harness({
+    goBack: async () => {
+      throw new Error("Cannot go back: the tab has no previous page in its history.");
+    },
+  });
+  const r = await byName("browser_go_back").handler({});
+  assert.equal(r.isError, true);
+  assert.deepEqual(steps, []);
 });
