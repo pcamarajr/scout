@@ -4,6 +4,8 @@ import matter from "gray-matter";
 import { SCOUT_DIR } from "./config.js";
 import { mergeCookiesByName, parseCookieList, parseInlineCookies } from "./cookies.js";
 import { mergeDevice, parseDeviceBlock, parseInlineDevice } from "./device.js";
+import { parseLanguages, parseLocaleTag } from "./locale.js";
+import { mergeMedia, parseInlineMedia, parseMediaBlock } from "./media.js";
 import { isEmptyStorage, mergeStorage, parseInlineStorage, parseStorageBlock } from "./storage.js";
 import type {
   GeoCoords,
@@ -40,6 +42,9 @@ const OVERRIDE_KEYS = new Set([
   "cookies",
   "storage",
   "device",
+  "media",
+  "locale",
+  "languages",
   "serviceWorkers",
 ]);
 
@@ -287,6 +292,9 @@ export function parseSpec(specFile: string, root: string, cwd: string): Scenario
   const fileCookies = parseCookieList(data.cookies, relFile);
   const fileStorage = parseStorageBlock(data.storage, relFile);
   const fileDevice = parseDeviceBlock(data.device, `${relFile} frontmatter`);
+  const fileMedia = parseMediaBlock(data.media, `${relFile} frontmatter`);
+  const fileLocale = data.locale == null ? undefined : parseLocaleTag(data.locale, `${relFile} frontmatter`);
+  const fileLanguages = parseLanguages(data.languages, `${relFile} frontmatter`);
   const fileServiceWorkers = parseServiceWorkers(data.serviceWorkers, `${relFile} frontmatter`);
 
   const sections = splitSections(content);
@@ -340,6 +348,16 @@ export function parseSpec(specFile: string, root: string, cwd: string): Scenario
     // form names a device only — individual overrides belong in frontmatter.
     const sectionDevice = "device" in overrides ? parseInlineDevice(overrides.device, ctx) : undefined;
     const device: ScenarioDevice | undefined = mergeDevice(fileDevice, sectionDevice);
+    // Per-section media override (inline field=value pairs) wins per field over
+    // the file frontmatter; the profile's media merges under both at launch.
+    const sectionMedia = "media" in overrides ? parseInlineMedia(overrides.media, ctx) : undefined;
+    const media = mergeMedia(fileMedia, sectionMedia);
+    // A per-section locale / languages replaces the file's (each key on its own).
+    const locale = "locale" in overrides ? parseLocaleTag(overrides.locale, ctx) : fileLocale;
+    const languages = "languages" in overrides ? parseLanguages(overrides.languages, ctx) : fileLanguages;
+    if (locale && languages && languages[0] !== locale) {
+      throw new Error(`${ctx}: languages must start with the locale "${locale}" (got [${languages.join(", ")}]).`);
+    }
     const serviceWorkers =
       "serviceWorkers" in overrides ? parseServiceWorkers(overrides.serviceWorkers, ctx) : fileServiceWorkers;
     scenarios.push({
@@ -355,6 +373,9 @@ export function parseSpec(specFile: string, root: string, cwd: string): Scenario
       cookies,
       storage,
       device,
+      ...(media ? { media } : {}),
+      ...(locale ? { locale } : {}),
+      ...(languages ? { languages } : {}),
       ...(serviceWorkers ? { serviceWorkers } : {}),
       file: relFile,
     });

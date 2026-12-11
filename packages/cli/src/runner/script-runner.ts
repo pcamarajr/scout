@@ -23,6 +23,7 @@ const ASSERTION_KINDS = new Set<Step["kind"]>([
   "assertNotVisible",
   "assertState",
   "assertUrl",
+  "assertFocused",
   "assertNetwork",
   "assertNoConsoleErrors",
   "assertConsoleMessage",
@@ -101,11 +102,19 @@ export function describeStep(step: Step): string {
     case "select":
       return `select "${step.value}" in ${step.target.description}`;
     case "press":
-      return `press ${step.key}`;
+      return step.target ? `press ${step.key} on ${step.target.description}` : `press ${step.key}`;
     case "wheel":
       return `scroll (wheel) deltaX=${step.deltaX} deltaY=${step.deltaY}${step.x !== undefined || step.y !== undefined ? ` at (${step.x ?? "center"}, ${step.y ?? "center"})` : ""}`;
     case "drag":
       return `drag from (${step.fromX}, ${step.fromY}) to (${step.toX}, ${step.toY})`;
+    case "tap":
+      return step.target ? `tap ${step.target.description}` : `tap at (${step.x}, ${step.y})`;
+    case "swipe":
+      return `swipe from (${step.fromX}, ${step.fromY}) to (${step.toX}, ${step.toY})${step.durationMs ? ` over ${step.durationMs}ms` : ""}`;
+    case "goBack":
+      return "go back (browser history)";
+    case "goForward":
+      return "go forward (browser history)";
     case "waitForText":
       return `wait for text "${step.text}"${timeoutSuffix(step.timeout)}`;
     case "waitForUrl":
@@ -127,6 +136,8 @@ export function describeStep(step: Step): string {
       ].filter(Boolean);
       return `assert state of ${step.target.description}: ${parts.join(", ")}${timeoutSuffix(step.timeout)}`;
     }
+    case "assertFocused":
+      return `assert focus on ${step.target.description}${timeoutSuffix(step.timeout)}`;
     case "assertUrl":
       return `assert URL contains "${step.pattern}"${timeoutSuffix(step.timeout)}`;
     case "assertNetwork":

@@ -53,9 +53,9 @@ Logged-in subscriber opens ep 3; the episode plays with no paywall.
 
 Rules that matter when you author:
 
-- **Frontmatter** (YAML, optional): `feature` (defaults to the filename), `profile` (default auth profile), `tags`, `viewports`, `cookies`, `storage`, `device`.
+- **Frontmatter** (YAML, optional): `feature` (defaults to the filename), `profile` (default auth profile), `tags`, `viewports`, `cookies`, `storage`, `device`, `media`, `locale`, `languages`, `serviceWorkers`.
 - **Each `## heading` is one scenario.** Its logical slug is `<file-slug>/<scenario-slug>` (e.g. `paywall/free-user-hits-paywall-on-ep-3`) and must be unique across the suite. Duplicate headings in a file, or a scenario with no body text, are hard errors.
-- **Per-scenario overrides:** immediately under a heading you may place `profile:`, `notes:`, `tags:`, `viewports:`, `grantPermissions:`, `denyPermissions:`, `geolocation:`, `cookies:`, `storage:`, and `device:` lines (before the prose) to override the file-level defaults.
+- **Per-scenario overrides:** immediately under a heading you may place `profile:`, `notes:`, `tags:`, `viewports:`, `grantPermissions:`, `denyPermissions:`, `geolocation:`, `cookies:`, `storage:`, `device:`, `media:`, `locale:`, `languages:`, and `serviceWorkers:` lines (before the prose) to override the file-level defaults.
 - **Body = flow + expected behavior, in plain language.** Describe what the user does and what must (or must not) be true. No CSS selectors, no Playwright code — the agent discovers the real elements at run time and records them.
 - A `.scout.md` whose every `##` lives inside a fenced ```` ``` ```` block parses as **zero scenarios** (that is how `example.scout.md` documents the format without polluting the suite).
 
@@ -251,6 +251,132 @@ It applies only to requests made after it runs, across every tab, and is removed
 ## Going offline
 
 For "the connection drops" scenarios (a *check your connection* notice, a paused upload, recovery when it comes back), the agent calls **`browser_set_offline`** with `offline: true`, asserts the offline state, then `offline: false` and asserts the recovery. It records a `setOffline` step (`{ "kind": "setOffline", "offline": true }`) that replays deterministically: the whole browser context goes offline, `navigator.onLine` flips and the page receives the `offline`/`online` events. Use `failNetwork` instead when only some requests should fail.
+
+## Browser language (locale)
+
+`scout.config.json` `locale` sets the browser language for every scenario (default `pt-BR`). When a flow depends on the visitor's language — a "this site is available in Spanish" suggestion, a redirect to a localized path — a scenario can declare its own:
+
+```markdown
+---
+feature: Language suggestion
+locale: en-US                 # file default: an English browser
+---
+
+## English browser sees no suggestion
+Open the home page. No language suggestion appears.
+
+## Spanish browser is offered the Spanish site
+locale: es-ES
+languages: es-ES, es
+
+Open the home page. A suggestion in Spanish appears and links to /es.
+```
+
+- **`locale`** — one language tag (`en`, `en-US`, `pt-BR`, `es-419`). It sets `navigator.language`, the default `Intl` locale and the `Accept-Language` header.
+- **`languages`** (optional) — the preference list, most preferred first, as a YAML list in the frontmatter or a comma-separated override line. It sets `navigator.languages` and a q-weighted `Accept-Language` (`es-ES,es;q=0.9`) on every request, navigations included, in every tab. Without `locale` the first entry is the locale; with both, the list must start with the locale.
+- **Precedence:** a per-scenario line replaces the file frontmatter, which replaces `config.locale`. Both are launch parameters (never recorded steps), so the AI run and replay use the same language.
+- **Fail-fast:** a malformed tag, an empty list, or a list that doesn't start with the locale is a hard error at parse.
+- **Caveat:** with `languages`, the default `Intl` locale can resolve to the base language (`es` rather than `es-ES`). Date and number formats rarely differ; when they matter, set `locale` alone.
+
+## Media features (reduced motion, color scheme, display mode)
+
+Some UI depends on **CSS media features** the user's device reports: a logo that stops animating under *reduce motion*, a dark theme, a splash screen that only runs when the app is installed as a PWA (`display-mode: standalone`). Declare `media:` and scout emulates them at browser launch, for both the AI run and replay. Like `device:`, it's a context-creation parameter, never a recorded step.
+
+| Field | Values | Emulates |
+|---|---|---|
+| `reducedMotion` | `reduce`, `no-preference` | `prefers-reduced-motion` |
+| `colorScheme` | `light`, `dark`, `no-preference` | `prefers-color-scheme` |
+| `forcedColors` | `active`, `none` | `forced-colors` |
+| `displayMode` | `browser`, `standalone`, `minimal-ui`, `fullscreen` | `display-mode` (see the caveat below) |
+
+Two forms. In the **frontmatter** (file default) or a **profile** (shared base in `scout.config.json`), `media:` is an object; the per-`##` override is one line of `field=value` pairs:
+
+```markdown
+---
+feature: Installed app
+media:
+  displayMode: standalone        # file default: running as an installed PWA
+---
+
+## Splash plays when the installed app opens
+Open the home page. The splash overlay appears, fades out and leaves the page.
+
+## Static logo under reduced motion
+media: reducedMotion=reduce, displayMode=browser
+
+Open the home page. The logo is shown without its flame animation.
+```
+
+- **Merge:** a profile's media is the base; the file frontmatter and then the per-scenario override win, **per field** (the second scenario above runs with `displayMode=browser` and `reducedMotion=reduce`).
+- **`reducedMotion`, `colorScheme`, `forcedColors`** use the browser's native emulation: CSS `@media` rules and `matchMedia()` both see them, in every tab.
+- **`displayMode` caveat:** Chromium can't emulate `display-mode`, so scout shims `window.matchMedia()` before any page script (compound queries and change listeners work; `.media` reports your original query) and, for `standalone`, sets `navigator.standalone = true`. **Script checks see it; CSS `@media (display-mode: …)` rules do not.** If the app styles standalone mode in CSS only, assert what its script does instead.
+- **Fail-fast:** an unknown field or value is a hard error at parse.
+
+## Touch gestures (tap and swipe)
+
+On a touch viewport (`mobile`, `tablet`, or a `device:` with touch) some UI only listens to **touch**: a vertical video feed driven by `touchstart`/`touchmove`, a tap-to-play layer that ignores `pointerType: "mouse"`, a swipe-to-dismiss sheet. Mouse drag and wheel never reach those handlers. Describe the gesture in the prose; the agent uses **`browser_tap`** and **`browser_swipe`**, which send real touch input:
+
+```markdown
+## Swiping up opens the next episode
+viewports: [mobile]
+
+Open episode 1 of the example series. Swipe up on the player. The URL
+changes to episode 2 right after the swipe.
+
+## Tapping the player pauses without changing episode
+viewports: [mobile]
+
+Open episode 1 and let it play. Tap an empty area of the player: the
+video pauses and the URL still shows episode 1.
+```
+
+What gets recorded:
+
+- **`tap`** — a real touch (`touchstart` → `touchend`, `pointerType: "touch"`, then the click the browser synthesizes). It finds its element through the same selector ladder as a click (`{ "kind": "tap", "target": { "testId": "player-tap-layer", … } }`) or taps viewport coordinates (`{ "kind": "tap", "x": 195, "y": 300 }`), which hits whatever is on top at that point, like a finger.
+- **`swipe`** — `touchstart`, several `touchmove` events spread over the gesture (default 10 moves in 300 ms), then `touchend`, sent through Chromium's `Input.dispatchTouchEvent`, so handlers that track the touch delta or velocity see a real gesture. The agent can ask for a direction ("up" = the finger moves up, the next item in a vertical feed); the recording always stores absolute coordinates: `{ "kind": "swipe", "fromX": 195, "fromY": 633, "toX": 195, "toY": 211 }` (optional `durationMs`, `steps`).
+
+Rules:
+
+- **Touch context required.** Both steps fail with a clear error on a context without touch (`desktop`). Use `viewports: [mobile]` or a touch `device:`.
+- **Assert right after the gesture.** When a swipe should navigate, the agent asserts the URL immediately after it, so a change caused by something else (an episode auto-advancing, a timer) is never credited to the swipe.
+- **No zero-distance drags.** The agent can't "tap" with a drag whose start and end are the same point (a gesture layer may read it as a swipe); it uses `browser_tap` instead. A recorded `swipe` with no distance is rejected.
+- **No "force" tap.** Scout deliberately has no option that taps or clicks while skipping Playwright's actionability checks. A forced tap would go through an overlay that blocks a real user, which is a false pass. To reach an element under a transparent gesture layer, tap the layer itself (by `data-testid`) or tap coordinates — both behave like a real finger.
+
+## Keyboard focus
+
+Keyboard and accessibility flows depend on **where the focus is**: a dialog moves focus to its first field, Enter in a field submits the form and focus lands on the result, closing a sheet returns focus to the button that opened it. Describe it; the agent presses keys with **`browser_press`** (optionally ON an element) and records **`browser_assert_focused`**:
+
+```markdown
+## Enter submits the sign-up form
+Open the sign-up page, type an email and press Enter in the email field.
+The confirmation message appears and has keyboard focus.
+
+## Arrow keys move the seek slider
+Open episode 1, focus the seek slider and press ArrowRight once. The slider
+keeps focus and moves one 5-second step.
+```
+
+What gets recorded:
+
+- **`assertFocused`** — `{ "kind": "assertFocused", "target": { "testId": "signup-confirmation", … }, "timeout": 3000 }`. Same semantics as Playwright's `toBeFocused`: the element must be `document.activeElement` (followed through open shadow roots), polled until it holds or the timeout ends (default 10 000 ms). The target comes from the selector ladder, so replay tries the recorded fallbacks when the primary selector no longer resolves. A failure names the element that has focus instead.
+- **`press` on an element** — `{ "kind": "press", "key": "Enter", "target": { … } }` focuses that element and presses the key there (a `press` without `target` still goes to whatever has focus).
+
+Focus inside an `<iframe>` is not followed.
+
+## Going back (browser history)
+
+"Go back" in a scenario means the **browser's Back button**, not navigating to the previous URL. That difference matters for client-side routers: Back fires `popstate` and the router may serve its cache, restore scroll or a sheet, or resume where the user was — a hard navigation to the same URL skips all of that. Headless browsers don't navigate on Alt+Left or Backspace, so the agent has a dedicated tool, **`browser_go_back`** (`forward: true` for Forward):
+
+```markdown
+## Back from the cast list resumes the same episode
+Open episode 3 of the example series, open the cast list, then go back.
+The URL shows episode 3 again and playback resumes where it was.
+```
+
+This records `{ "kind": "goBack" }` (or `{ "kind": "goForward" }`) on the active tab, replayed with the browser's own history traversal. Rules:
+
+- **Fails loudly when there is nothing to go back to** — the first page of a tab (its initial blank page doesn't count) or the end of the history for forward. A step that silently stayed put would let the next assertion check the wrong page.
+- **In-app back arrows are different.** When the scenario names an in-app arrow ("tap the back arrow in the header"), the agent clicks it; "go back" alone means the browser's Back.
 
 ## Clicking role-less elements (by `data-testid`)
 

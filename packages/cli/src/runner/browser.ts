@@ -17,11 +17,13 @@ import type {
   PermissionPolicy,
   ScenarioCookie,
   ScenarioDevice,
+  ScenarioMedia,
   ScenarioStorage,
   Step,
   Target,
 } from "../types.js";
 import { resolveDeviceOptions } from "../device.js";
+import { displayModeShim } from "../media.js";
 import type { ResolvedViewport } from "../viewports.js";
 import { assembleTarget, buildLadderCandidates, runWithFallback, type LadderInfo } from "./selector-ladder.js";
 import {
@@ -32,7 +34,7 @@ import {
   type CapturedRequest,
   type ConsoleMessage,
 } from "./network-match.js";
-import { normalizeNetworkFault } from "./step-schema.js";
+import { DEFAULT_SWIPE_DURATION_MS, DEFAULT_SWIPE_STEPS, normalizeNetworkFault } from "./step-schema.js";
 
 /** A request's body (postData), capped at REQUEST_BODY_CAP; "" when none or unreadable. */
 function requestBody(req: Request): string {
@@ -87,6 +89,11 @@ export interface LaunchOptions {
   headless: boolean;
   storageState?: string;
   locale?: string;
+  /**
+   * Preferred languages, most preferred first (the scenario's `languages`).
+   * Sets navigator.languages/language and a q-weighted Accept-Language.
+   */
+  languages?: string[];
   runDir: string;
   /**
    * Resolved viewport for this run — sizes the context (and any recorded video)
@@ -143,6 +150,12 @@ export interface LaunchOptions {
    * `failNetwork`) never sees requests a service worker handles.
    */
   serviceWorkers?: "allow" | "block";
+  /**
+   * Media-feature emulation (profile + scenario, already merged). Native
+   * emulation for reducedMotion/colorScheme/forcedColors at `newContext()`;
+   * a matchMedia init-script for displayMode (Chromium can't emulate it).
+   */
+  media?: ScenarioMedia;
 }
 
 /**
@@ -384,6 +397,13 @@ export class BrowserSession {
   /** Testid attribute the selector ladder reads and `getByTestId` matches. */
   private readonly testIdAttr: string;
 
+  /**
+   * True when the context emulates a touch screen (the viewport's or the
+   * device's `hasTouch`). `tap`/`swipe` refuse to run without it, with an
+   * error that says how to enable it, instead of silently doing nothing.
+   */
+  touchEnabled = false;
+
   /** `failNetwork` faults in install order. No route exists until one is installed. */
   private faults: ActiveFault[] = [];
   /**
@@ -442,7 +462,10 @@ export class BrowserSession {
     const hasTouch = dev?.hasTouch ?? vp.hasTouch;
     const userAgent = dev?.userAgent ?? vp.userAgent;
     const context = await browser.newContext({
-      locale: opts.locale ?? "pt-BR",
+      // A language list is passed as a comma-separated locale: Chromium then
+      // reports it in navigator.languages (pages and workers) and sends it,
+      // q-weighted, as Accept-Language on every request, navigations included.
+      locale: opts.languages?.length ? opts.languages.join(",") : (opts.locale ?? "pt-BR"),
       viewport: size,
       ...(deviceScaleFactor != null ? { deviceScaleFactor } : {}),
       ...(isMobile != null ? { isMobile } : {}),
@@ -455,7 +478,15 @@ export class BrowserSession {
       ...(opts.recordVideo ? { recordVideo: { dir: opts.runDir, size } } : {}),
       // Only when asked: existing scenarios keep Playwright's default.
       ...(opts.serviceWorkers === "block" ? { serviceWorkers: "block" as const } : {}),
+      // Native media emulation: CSS @media rules and matchMedia() both see it,
+      // in every page of the context (popups included).
+      ...(opts.media?.reducedMotion ? { reducedMotion: opts.media.reducedMotion } : {}),
+      ...(opts.media?.colorScheme ? { colorScheme: opts.media.colorScheme } : {}),
+      ...(opts.media?.forcedColors ? { forcedColors: opts.media.forcedColors } : {}),
     });
+    // display-mode has no native emulation in Chromium: shim matchMedia before
+    // any page script, in every page of the context.
+    if (opts.media?.displayMode) await context.addInitScript(displayModeShim(opts.media.displayMode));
     // Deny stub must run before any page script and in every page (incl. popups).
     if (perm?.deny?.length) await context.addInitScript(denyPermissionsStub(perm.deny));
     // Seed declared cookies before any navigation, so the server reads them on
@@ -479,6 +510,7 @@ export class BrowserSession {
     await context.tracing.start({ screenshots: true, snapshots: true, sources: false });
     const page = await context.newPage();
     const session = new BrowserSession(context, page, opts, videoEpoch);
+    session.touchEnabled = hasTouch === true;
     session.trackPage(page); // first page: registered before context.on("page")
     context.on("page", (p) => session.trackPage(p)); // popups/new tabs
     return session;
@@ -873,6 +905,77 @@ export class BrowserSession {
   }
 
   /**
+   * Resolves the durable Target for an element the agent names by snapshot ref
+   * or by testId/css, through the selector ladder — WITHOUT borrowing an
+   * ancestor's testid: focus and key presses act on the element itself.
+   */
+  async targetFor(sel: { ref?: number; testId?: string; css?: string }): Promise<Target> {
+    if (sel.ref !== undefined) return (await this.resolveRef(sel.ref, "input")).target;
+    const base = buildSelectorTarget(sel);
+    const info = await this.ladderInfoFor(base);
+    return info ? this.resolveTarget(info, { allowAncestorTestId: false }) : base;
+  }
+
+  /** Presses a key ON an element (focuses it first), e.g. Enter in a field. */
+  async pressOn(target: Target, key: string, onFallback?: (note: string) => void): Promise<void> {
+    await this.actWithFallback(target, (loc) => loc.press(key), onFallback);
+  }
+
+  /**
+   * Asserts the target is the focused element — `document.activeElement`,
+   * followed through open shadow roots (Playwright `toBeFocused`). Polls
+   * until it holds or `timeout` elapses. The element is located by the
+   * primary strategy, or the first recorded fallback that resolves when the
+   * primary no longer does (deterministic, no LLM). The failure names the
+   * element that has focus instead.
+   */
+  async assertFocused(target: Target, timeout = STEP_TIMEOUT, onFallback?: (note: string) => void): Promise<void> {
+    const deadline = Date.now() + timeout;
+    let focusedNow = "";
+    let found = false;
+    for (;;) {
+      for (const [i, candidate] of [target, ...(target.fallbacks ?? [])].entries()) {
+        const loc = this.targetLocator(candidate);
+        if (!(await loc.count().catch(() => 0))) continue;
+        found = true;
+        const focused = await loc
+          .evaluate((el) => {
+            let active = document.activeElement;
+            while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+            return active === el;
+          })
+          .catch(() => false);
+        if (focused) {
+          if (i > 0) onFallback?.(`assertFocused resolved ${target.description} via fallback ${candidate.description}`);
+          return;
+        }
+        break; // the element exists but is not focused: keep polling it
+      }
+      if (Date.now() >= deadline) {
+        if (!found) throw new Error(`Element ${target.description} not found within ${timeout}ms.`);
+        focusedNow = await this.describeActiveElement();
+        throw new Error(`Expected ${target.description} to be focused, but focus is on ${focusedNow} (after ${timeout}ms).`);
+      }
+      await this.page.waitForTimeout(100);
+    }
+  }
+
+  /** Short description of the focused element, for assertion failures. */
+  private async describeActiveElement(): Promise<string> {
+    return this.page
+      .evaluate((attr) => {
+        let el = document.activeElement;
+        while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+        if (!el || el === document.body) return "the page body (nothing focused)";
+        const tag = el.tagName.toLowerCase();
+        const testId = el.getAttribute(attr);
+        const label = el.getAttribute("aria-label") || (el as HTMLElement).innerText?.trim().slice(0, 40) || el.getAttribute("name") || "";
+        return `<${tag}${el.id ? ` id="${el.id}"` : ""}${testId ? ` ${attr}="${testId}"` : ""}>${label ? ` "${label}"` : ""}`;
+      }, this.testIdAttr)
+      .catch(() => "an unknown element");
+  }
+
+  /**
    * Dispatches a wheel gesture at (x, y) — viewport center when omitted, since
    * wheel events fire at the current mouse position and (0,0) may sit outside
    * the scroll container the gesture is meant for. The center is derived from
@@ -896,6 +999,124 @@ export class BrowserSession {
     await this.page.mouse.down();
     await this.page.mouse.move(toX, toY, { steps: 12 });
     await this.page.mouse.up();
+  }
+
+  /** Throws a clear, actionable error when the context has no touch support. */
+  private requireTouch(action: string): void {
+    if (this.touchEnabled) return;
+    throw new Error(
+      `${action} needs touch input, but this browser context has no touch support. Run the scenario in a touch viewport (viewports: [mobile] or [tablet]) or declare a touch device (device: iPhone 13, or a device block with hasTouch: true).`
+    );
+  }
+
+  /** The live viewport size (falls back to the resolved viewport). */
+  viewportSize(): { width: number; height: number } {
+    return this.page.viewportSize() ?? { width: this.opts.viewport.width, height: this.opts.viewport.height };
+  }
+
+  /**
+   * Taps the element behind a snapshot ref with a real touch (touchstart →
+   * touchend → synthesized click, pointerType "touch"). Records the same
+   * ladder Target a click would, so replay gets the same fallbacks.
+   */
+  async tap(ref: number): Promise<Target> {
+    this.requireTouch("tap");
+    const { locator, target } = await this.resolveRef(ref, "click");
+    await locator.tap();
+    return target;
+  }
+
+  /** Taps an element located by data-testid or CSS (role-less layers), via the ladder. */
+  async tapSelector(sel: { testId?: string; css?: string }): Promise<Target> {
+    this.requireTouch("tap");
+    const base = buildSelectorTarget(sel);
+    const info = await this.ladderInfoFor(base);
+    const target = info ? await this.resolveTarget(info, { allowAncestorTestId: true }) : base;
+    await this.targetLocator(target).tap();
+    return target;
+  }
+
+  /**
+   * Taps at viewport coordinates. Hits whatever is on top at that point, as a
+   * real finger would — the way to tap "an empty area" of a gesture layer.
+   */
+  async tapAt(x: number, y: number): Promise<void> {
+    this.requireTouch("tap");
+    await this.page.touchscreen.tap(x, y);
+  }
+
+  /**
+   * Swipes with real TouchEvents through CDP `Input.dispatchTouchEvent`:
+   * touchStart at the start point, `steps` touchMove events evenly spaced in
+   * time and distance over `durationMs`, then touchEnd. Mouse-based drag and
+   * wheel never reach `ontouchstart`/`touchmove` handlers (or pointer handlers
+   * that ignore pointerType "mouse"); this does. Chromium only, like Scout.
+   */
+  async swipe(
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    opts: { durationMs?: number; steps?: number } = {}
+  ): Promise<void> {
+    this.requireTouch("swipe");
+    const steps = opts.steps ?? DEFAULT_SWIPE_STEPS;
+    const interval = (opts.durationMs ?? DEFAULT_SWIPE_DURATION_MS) / steps;
+    const point = (x: number, y: number) => [{ x, y, id: 0, radiusX: 1, radiusY: 1, force: 1 }];
+    const cdp = await this.context.newCDPSession(this.page);
+    try {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: point(fromX, fromY) });
+      for (let i = 1; i <= steps; i++) {
+        await this.page.waitForTimeout(interval);
+        const t = i / steps;
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: point(fromX + (toX - fromX) * t, fromY + (toY - fromY) * t),
+        });
+      }
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } finally {
+      await cdp.detach().catch(() => {});
+    }
+  }
+
+  /** The browser's Back button on the active tab. See {@link historyStep}. */
+  async goBack(): Promise<void> {
+    await this.historyStep(-1);
+  }
+
+  /** The browser's Forward button on the active tab. See {@link historyStep}. */
+  async goForward(): Promise<void> {
+    await this.historyStep(1);
+  }
+
+  /**
+   * Traverses the active tab's session history by one entry, like the
+   * browser's Back/Forward buttons — so a client-side router sees a real
+   * `popstate` and serves its cache, which a hard navigation to the previous
+   * URL would bypass. Checks the history first (CDP Page.getNavigationHistory)
+   * so "nothing to go back to" fails loudly instead of silently staying put,
+   * and never treats the tab's initial about:blank as a page to return to.
+   */
+  private async historyStep(delta: -1 | 1): Promise<void> {
+    const cdp = await this.context.newCDPSession(this.page);
+    let target: string | undefined;
+    try {
+      const history = await cdp.send("Page.getNavigationHistory");
+      const entry = history.entries[history.currentIndex + delta];
+      target = entry && entry.url !== "about:blank" ? entry.url : undefined;
+    } finally {
+      await cdp.detach().catch(() => {});
+    }
+    if (!target) {
+      throw new Error(
+        delta < 0
+          ? `Cannot go back: the tab has no previous page in its history (at ${this.page.url()}).`
+          : `Cannot go forward: the tab has no next page in its history (at ${this.page.url()}).`
+      );
+    }
+    if (delta < 0) await this.page.goBack({ waitUntil: "domcontentloaded" });
+    else await this.page.goForward({ waitUntil: "domcontentloaded" });
   }
 
   async waitForText(text: string, timeout = STEP_TIMEOUT): Promise<void> {
@@ -1266,11 +1487,26 @@ export class BrowserSession {
           onFallback
         );
       case "press":
-        return this.press(step.key);
+        return step.target ? this.pressOn(step.target, step.key, onFallback) : this.press(step.key);
       case "wheel":
         return this.wheel(step.deltaX, step.deltaY, step.x, step.y);
       case "drag":
         return this.drag(step.fromX, step.fromY, step.toX, step.toY);
+      case "tap":
+        if (step.target) {
+          this.requireTouch("tap");
+          return this.actWithFallback(step.target, (loc) => loc.tap(), onFallback);
+        }
+        return this.tapAt(step.x as number, step.y as number);
+      case "swipe":
+        return this.swipe(step.fromX, step.fromY, step.toX, step.toY, {
+          durationMs: step.durationMs,
+          steps: step.steps,
+        });
+      case "goBack":
+        return this.goBack();
+      case "goForward":
+        return this.goForward();
       case "waitForText":
         return this.waitForText(step.text, step.timeout);
       case "waitForUrl":
@@ -1290,6 +1526,8 @@ export class BrowserSession {
           },
           step.timeout
         );
+      case "assertFocused":
+        return this.assertFocused(step.target, step.timeout, onFallback);
       case "assertUrl":
         return this.assertUrl(step.pattern, step.timeout);
       case "assertNetwork":
@@ -1357,9 +1595,13 @@ export class BrowserSession {
    * failure is swallowed so it can never break the demo replay (or the verdict).
    */
   async pointToStep(step: Step, travelMs = 0): Promise<{ x: number; y: number } | null> {
-    if (step.kind !== "click" && step.kind !== "fill" && step.kind !== "select") return null;
+    const target =
+      step.kind === "click" || step.kind === "fill" || step.kind === "select" || step.kind === "tap"
+        ? step.target
+        : undefined;
+    if (!target) return null;
     try {
-      const box = await this.targetLocator(step.target).boundingBox();
+      const box = await this.targetLocator(target).boundingBox();
       if (!box) return null;
       const x = Math.round(box.x + box.width / 2);
       const y = Math.round(box.y + box.height / 2);

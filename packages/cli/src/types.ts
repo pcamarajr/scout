@@ -273,6 +273,30 @@ export interface ScenarioStorage {
 }
 
 /**
+ * Media-feature emulation for one scenario (profile default + file frontmatter
+ * + per-section override, merged per field). A context-creation parameter —
+ * re-resolved from the spec every run and applied at `browser.newContext()`
+ * (and an init-script for `displayMode`), never a recorded step — so the AI
+ * run and replay see the same environment.
+ *
+ * `reducedMotion`, `colorScheme` and `forcedColors` use Chromium's native
+ * media emulation, so both CSS `@media` rules and `matchMedia()` see them.
+ * `displayMode` has no native emulation in Chromium: it is applied by a
+ * `matchMedia` shim (plus `navigator.standalone` for "standalone"), so
+ * JavaScript checks see it but CSS `@media (display-mode: …)` rules do not.
+ */
+export interface ScenarioMedia {
+  /** `prefers-reduced-motion`. */
+  reducedMotion?: "reduce" | "no-preference";
+  /** `prefers-color-scheme`. */
+  colorScheme?: "light" | "dark" | "no-preference";
+  /** `forced-colors`. */
+  forcedColors?: "active" | "none";
+  /** `display-mode` as seen by `matchMedia()` (an installed PWA runs "standalone"). */
+  displayMode?: "browser" | "standalone" | "minimal-ui" | "fullscreen";
+}
+
+/**
  * Browser permission policy resolved from a scenario's spec (file frontmatter
  * is the default, per-section keys override it, merged per-axis). Three states
  * per permission: absent = native browser behavior (untouched); granted =
@@ -296,15 +320,57 @@ export type Step =
   | { kind: "click"; target: Target }
   | { kind: "fill"; target: Target; value: string }
   | { kind: "select"; target: Target; value: string }
-  | { kind: "press"; key: string }
+  /**
+   * Presses a key. With a `target`, the key is pressed ON that element
+   * (focused first, Playwright `locator.press`) — e.g. Enter in a field to
+   * submit its form; without one, on whatever has focus.
+   */
+  | { kind: "press"; key: string; target?: Target }
   | { kind: "wheel"; deltaX: number; deltaY: number; x?: number; y?: number }
   | { kind: "drag"; fromX: number; fromY: number; toX: number; toY: number }
+  /**
+   * A real touch tap (touchstart/touchend, pointerType "touch", then the
+   * synthesized click). Located by a {@link Target} (recorded through the
+   * selector ladder, replayed with its fallbacks) OR by viewport coordinates
+   * `x`/`y` — exactly one form. Needs a touch-enabled context.
+   */
+  | { kind: "tap"; target?: Target; x?: number; y?: number }
+  /**
+   * A touch swipe: touchStart at (fromX, fromY), `steps` touchMove events
+   * spread over `durationMs` along the straight line, then touchEnd — sent
+   * through CDP `Input.dispatchTouchEvent`, so handlers that track touch
+   * deltas or velocity see a real gesture. Needs a touch-enabled context.
+   */
+  | {
+      kind: "swipe";
+      fromX: number;
+      fromY: number;
+      toX: number;
+      toY: number;
+      durationMs?: number;
+      steps?: number;
+    }
+  /**
+   * The browser's Back / Forward button on the active tab (history traversal,
+   * `history.back()` semantics) — reaches client-side router caches that a
+   * hard navigation to the previous URL would bypass. Fails when there is no
+   * entry to go to.
+   */
+  | { kind: "goBack" }
+  | { kind: "goForward" }
   | { kind: "waitForText"; text: string; timeout?: number }
   | { kind: "waitForUrl"; pattern: string; timeout?: number }
   | { kind: "assertVisible"; text: string; timeout?: number; oneShot?: boolean }
   | { kind: "assertNotVisible"; text: string; timeout?: number; target?: Target }
   | ({ kind: "assertState"; target: Target; timeout?: number } & ElementStateMatcher)
   | { kind: "assertUrl"; pattern: string; timeout?: number }
+  /**
+   * Asserts the element is the focused one (`document.activeElement`, through
+   * open shadow roots) — Playwright `toBeFocused` semantics, polled until
+   * `timeout`. Located by a ladder {@link Target}; on replay the first
+   * strategy that resolves is checked.
+   */
+  | { kind: "assertFocused"; target: Target; timeout?: number }
   | ({ kind: "assertNetwork"; timeout?: number } & NetworkMatcher)
   | { kind: "assertNoConsoleErrors"; ignore?: string[] }
   | { kind: "assertConsoleMessage"; includes: string[]; type?: string }
@@ -367,6 +433,26 @@ export interface Scenario {
    * fields win over the viewport's for UA/metrics/size.
    */
   device?: ScenarioDevice;
+  /**
+   * Media-feature emulation (reduced motion, color scheme, forced colors,
+   * display mode) — profile default + file frontmatter + per-section override,
+   * merged per field. A context-creation parameter, never a recorded step.
+   */
+  media?: ScenarioMedia;
+  /**
+   * Browser locale for the scenario (file frontmatter default, per-section
+   * override), overriding `config.locale`. Sets `navigator.language`, the
+   * default `Intl` locale and `Accept-Language`. A context-creation
+   * parameter, never a recorded step.
+   */
+  locale?: string;
+  /**
+   * The browser's preferred languages, most preferred first (file frontmatter
+   * default, per-section override). Sets `navigator.languages` and a
+   * q-weighted `Accept-Language`; when `locale` is omitted it defaults to
+   * the first entry, and when both are set the list must start with it.
+   */
+  languages?: string[];
   /**
    * Service-worker policy for the scenario's browser context (file frontmatter
    * default, per-section override). Omitted/"allow" = Playwright's default.

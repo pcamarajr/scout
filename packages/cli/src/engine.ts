@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { loadConfig, resolveCookies, resolveDevice, resolveStorage, resolveStorageState, type ScoutConfig } from "./config.js";
+import { loadConfig, resolveCookies, resolveDevice, resolveMedia, resolveStorage, resolveStorageState, type ScoutConfig } from "./config.js";
 import { detectAiCredentials, inferProvider } from "./credentials.js";
 import { effectiveViewportSize } from "./device.js";
+import { resolveLocale } from "./locale.js";
 import { renderRunReport } from "./report.js";
 import { Store } from "./store.js";
 import { BrowserSession } from "./runner/browser.js";
@@ -67,7 +68,7 @@ export async function runScenario(
       baseUrl: config.baseUrl,
       headless: opts.headed ? false : config.headless,
       storageState,
-      locale: config.locale,
+      ...resolveLocale(scenario, config.locale),
       runDir,
       viewport,
       permissions: scenario.permissions,
@@ -77,6 +78,7 @@ export async function runScenario(
       extraHeaders: config.headers,
       testIdAttribute: config.testIdAttribute,
       serviceWorkers: scenario.serviceWorkers,
+      media: resolveMedia(scenario, config),
     });
 
   let result: RunResult;
@@ -304,7 +306,7 @@ async function recordDemoVideo(
         baseUrl: config.baseUrl,
         headless: config.headless,
         storageState,
-        locale: config.locale,
+        ...resolveLocale(scenario, config.locale),
         runDir,
         viewport,
         recordVideo: true,
@@ -317,6 +319,7 @@ async function recordDemoVideo(
         extraHeaders: config.headers,
         testIdAttribute: config.testIdAttribute,
         serviceWorkers: scenario.serviceWorkers,
+        media: resolveMedia(scenario, config),
       });
     } catch {
       console.warn("[scout] video: could not open the browser for the demo replay.");
@@ -386,7 +389,7 @@ async function runAi(
       baseUrl: config.baseUrl,
       headless: opts.headed ? false : config.headless,
       storageState,
-      locale: config.locale,
+      ...resolveLocale(scenario, config.locale),
       runDir,
       viewport,
       permissions: scenario.permissions,
@@ -396,6 +399,7 @@ async function runAi(
       extraHeaders: config.headers,
       testIdAttribute: config.testIdAttribute,
       serviceWorkers: scenario.serviceWorkers,
+      media: resolveMedia(scenario, config),
     });
     let result;
     try {

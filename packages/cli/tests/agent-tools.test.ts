@@ -69,6 +69,29 @@ function fakeSession(overrides: Partial<Record<string, unknown>> = {}): {
       void calls.push(`assertNoConsoleErrors:${(ignore ?? []).join(",")}`),
     assertConsoleMessage: async (includes: string[], type?: string) =>
       void calls.push(`assertConsoleMessage:${includes.join("+")}:${type ?? "any"}`),
+    tap: async (ref: number) => {
+      calls.push(`tap:${ref}`);
+      return target("Play");
+    },
+    tapSelector: async (sel: { testId?: string; css?: string }) => {
+      calls.push(`tapSelector:${sel.testId ?? ""}:${sel.css ?? ""}`);
+      return { testId: sel.testId!, description: `[data-testid="${sel.testId}"]` };
+    },
+    tapAt: async (x: number, y: number) => void calls.push(`tapAt:${x}:${y}`),
+    swipe: async (fx: number, fy: number, tx: number, ty: number, o?: { durationMs?: number }) =>
+      void calls.push(`swipe:${fx}:${fy}:${tx}:${ty}:${o?.durationMs ?? "default"}`),
+    viewportSize: () => ({ width: 390, height: 844 }),
+    goBack: async () => void calls.push("goBack"),
+    targetFor: async (sel: { ref?: number; testId?: string; css?: string }) => {
+      calls.push(`targetFor:${sel.ref ?? sel.testId ?? sel.css}`);
+      return sel.testId
+        ? { testId: sel.testId, description: `[data-testid="${sel.testId}"]` }
+        : target(String(sel.ref ?? sel.css));
+    },
+    pressOn: async (t: Target, key: string) => void calls.push(`pressOn:${t.description}:${key}`),
+    assertFocused: async (t: Target, timeout?: number) =>
+      void calls.push(`assertFocused:${t.description}:${timeout ?? "default"}`),
+    goForward: async () => void calls.push("goForward"),
     tabCount: () => 1,
     switchTab: async (urlGlob?: string) => void calls.push(`switchTab:${urlGlob ?? "newest"}`),
     page: { url: () => "http://localhost:3000/x" },
@@ -109,6 +132,7 @@ test("exposes the browser tools plus scout_verdict", () => {
     [
       "browser_assert",
       "browser_assert_console_message",
+      "browser_assert_focused",
       "browser_assert_network",
       "browser_assert_no_console_errors",
       "browser_assert_state",
@@ -117,6 +141,7 @@ test("exposes the browser tools plus scout_verdict", () => {
       "browser_drag",
       "browser_fail_network",
       "browser_fill",
+      "browser_go_back",
       "browser_inspect_logs",
       "browser_navigate",
       "browser_press",
@@ -124,7 +149,9 @@ test("exposes the browser tools plus scout_verdict", () => {
       "browser_select",
       "browser_set_offline",
       "browser_snapshot",
+      "browser_swipe",
       "browser_switch_tab",
+      "browser_tap",
       "browser_wait_for",
       "browser_wheel",
       "scout_verdict",
@@ -552,4 +579,85 @@ test("browser_set_offline toggles the context and records a setOffline step", as
     { kind: "setOffline", offline: true },
     { kind: "setOffline", offline: false },
   ]);
+});
+
+test("browser_drag refuses a zero-distance drag and points at the tap tools", async () => {
+  const { byName, steps, calls } = harness();
+  const r = await byName("browser_drag").handler({ fromX: 10, fromY: 10, toX: 10, toY: 10 });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /browser_tap/);
+  assert.deepEqual(steps, []);
+  assert.deepEqual(calls, []);
+});
+
+test("browser_tap records a target tap, a selector tap and a point tap", async () => {
+  const { byName, steps, calls } = harness();
+  await byName("browser_tap").handler({ ref: 4 });
+  await byName("browser_tap").handler({ testId: "tap-layer" });
+  await byName("browser_tap").handler({ x: 20, y: 40 });
+  assert.deepEqual(calls, ["tap:4", "tapSelector:tap-layer:", "tapAt:20:40"]);
+  assert.equal(steps[0].kind, "tap");
+  assert.deepEqual(steps[1], { kind: "tap", target: { testId: "tap-layer", description: '[data-testid="tap-layer"]' } });
+  assert.deepEqual(steps[2], { kind: "tap", x: 20, y: 40 });
+});
+
+test("browser_tap needs exactly one way to locate the tap", async () => {
+  const { byName, steps } = harness();
+  assert.equal((await byName("browser_tap").handler({})).isError, true);
+  assert.equal((await byName("browser_tap").handler({ ref: 1, x: 2, y: 3 })).isError, true);
+  assert.equal((await byName("browser_tap").handler({ x: 2 })).isError, true);
+  assert.deepEqual(steps, []);
+});
+
+test("browser_swipe records absolute coordinates for a direction swipe", async () => {
+  const { byName, steps, calls } = harness();
+  await byName("browser_swipe").handler({ direction: "up", distance: 400 });
+  assert.deepEqual(steps, [{ kind: "swipe", fromX: 195, fromY: 622, toX: 195, toY: 222 }]);
+  assert.deepEqual(calls, ["swipe:195:622:195:222:default"]);
+  await byName("browser_swipe").handler({ fromX: 1, fromY: 2, toX: 3, toY: 4, durationMs: 500 });
+  assert.deepEqual(steps[1], { kind: "swipe", fromX: 1, fromY: 2, toX: 3, toY: 4, durationMs: 500 });
+  assert.equal((await byName("browser_swipe").handler({ direction: "up", fromX: 1 })).isError, true);
+  assert.equal((await byName("browser_swipe").handler({ fromX: 1, fromY: 1, toX: 1, toY: 1 })).isError, true);
+});
+
+test("browser_go_back records goBack, or goForward with forward=true", async () => {
+  const { byName, steps, calls } = harness();
+  await byName("browser_go_back").handler({});
+  await byName("browser_go_back").handler({ forward: true });
+  assert.deepEqual(steps, [{ kind: "goBack" }, { kind: "goForward" }]);
+  assert.deepEqual(calls, ["goBack", "goForward"]);
+});
+
+test("browser_go_back with nothing to go back to is an error and records nothing", async () => {
+  const { byName, steps } = harness({
+    goBack: async () => {
+      throw new Error("Cannot go back: the tab has no previous page in its history.");
+    },
+  });
+  const r = await byName("browser_go_back").handler({});
+  assert.equal(r.isError, true);
+  assert.deepEqual(steps, []);
+});
+
+test("browser_press without a target presses on the focus; with one, on the element", async () => {
+  const { byName, steps, calls } = harness();
+  await byName("browser_press").handler({ key: "Tab" });
+  await byName("browser_press").handler({ key: "Enter", testId: "email" });
+  assert.deepEqual(steps, [
+    { kind: "press", key: "Tab" },
+    { kind: "press", key: "Enter", target: { testId: "email", description: '[data-testid="email"]' } },
+  ]);
+  assert.deepEqual(calls, ["press:Tab", "targetFor:email", 'pressOn:[data-testid="email"]:Enter']);
+  assert.equal((await byName("browser_press").handler({ key: "a", ref: 1, testId: "x" })).isError, true);
+});
+
+test("browser_assert_focused records the ladder target and the timeout", async () => {
+  const { byName, steps, calls } = harness();
+  await byName("browser_assert_focused").handler({ testId: "seek-slider", timeoutMs: 2000 });
+  assert.deepEqual(steps, [
+    { kind: "assertFocused", target: { testId: "seek-slider", description: '[data-testid="seek-slider"]' }, timeout: 2000 },
+  ]);
+  assert.deepEqual(calls, ["targetFor:seek-slider", 'assertFocused:[data-testid="seek-slider"]:2000']);
+  assert.equal((await byName("browser_assert_focused").handler({})).isError, true);
+  assert.equal(steps.length, 1);
 });
